@@ -64,7 +64,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
-| A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests | todo |
+| A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests. Brief: `docs/briefs/A1-placements-hardening.md` | brief |
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent) | todo |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the Claude spike defines the route: headless Blender batch, `.paa` to PNG, rvmat to `materials.json` | blocked on B3 |
 
