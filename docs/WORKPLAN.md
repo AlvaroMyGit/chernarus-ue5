@@ -16,8 +16,8 @@ it. Last reviewed: 2026-12-31, `main` at `febd54c`.
 | **M4: Survival loop** | Inventory, movement and survival stats work under `Net PktLag=100` | M1 plus Phase 5 C++ |
 
 M1 and M3 do not depend on each other, so they run in parallel. M2 is the
-riskiest item (ODOL `.p3d` is not readable by Blender), so its spike starts as
-soon as DayZ Tools is installed.
+riskiest item (ODOL `.p3d` is not readable by Blender), so its spike (B3)
+starts first among the Claude slices.
 
 ## Ownership
 
@@ -78,7 +78,7 @@ A1 stalls, since the two touch different files.
 | B0 | UE module bring-up | `claude/ue-module-bringup` | plugins in `.uproject`, clean editor build | done (PR 8) |
 | B1 | Mesh-axis contract | `claude/mesh-axis-contract` | `docs/contracts/mesh_axes.md`: p3d to FBX axis and scale settings that match `transform.py` | todo |
 | B2 | Landscape import and landmark check | `claude/landscape-import` | `Content/Python/import_landscape.py`, spawn markers at the Cherno firehouse, verify position, height and north/east in the editor | todo |
-| B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route | blocked on DayZ Tools |
+| B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route | todo |
 | B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | blocked on A1, B2 |
 | B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable rows, proximity materialization | blocked on A2 |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
@@ -112,7 +112,7 @@ stated tolerance, a contract needs to change, or both agents need the same file.
 | Blender 5.3.1 | ready |
 | `dayz-wrp-reader` clone | ready (outside the repo, pass `--reader-path`) |
 | DayZ Server files (`types.xml` etc.) | copied to `raw_data/cle/chernarusplus/` |
-| DayZ Tools / Mikero | not installed; blocks B3 |
+| DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert. No P: drive mounted yet. Whether it can read the game's binarized (ODOL) models is unproven; B3 decides, with Mikero as the fallback |
 | Server target build | not possible with the launcher engine; use PIE dedicated server |
 
 ## Known open risks
