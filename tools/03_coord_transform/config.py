@@ -41,3 +41,40 @@ def dayz_to_ue5(
     y_ue = x_east * METERS_TO_CM
     z_ue = y_elevation * METERS_TO_CM + LANDSCAPE_ORIGIN_OFFSET_Z
     return (x_ue, y_ue, z_ue)
+
+
+def scale_dayz_to_ue5(
+    scale_x: float, scale_y: float, scale_z: float
+) -> tuple[float, float, float]:
+    """Permute a DayZ per-axis local scale into the UE5 local axis order.
+
+    Orientation is remapped with R_ue = M R M^T, which also relabels the
+    object's local axes (UE local X = DayZ local Z, UE local Y = DayZ local X,
+    UE local Z = DayZ local Y).  Per-axis scale must follow the same relabel.
+    A negative component (mirror) keeps its sign.  This is only correct if the
+    imported mesh's local axes were converted the same way (see the mesh-axis
+    contract).
+    """
+    return (scale_z, scale_x, scale_y)
+
+
+# --- Placement shards -------------------------------------------------------
+# Full-map placements (~3 million objects) are written as one file per square
+# cell so UE assembly can load a World Partition cell at a time.  480 m divides
+# the 15360 m world exactly, giving a 32 x 32 shard grid.
+WORLD_SIZE_M = 15360.0
+PLACEMENT_SHARD_SIZE_M = 480.0
+PLACEMENT_SHARD_COUNT = int(WORLD_SIZE_M // PLACEMENT_SHARD_SIZE_M)
+
+
+def placement_shard(x_east_m: float, z_north_m: float) -> tuple[int, int]:
+    """Return the ``(row, col)`` shard of a DayZ position given in meters.
+
+    ``row`` counts north (UE X) and ``col`` counts east (UE Y), matching the
+    Landscape and placement axes.  Indices are plain floors: a position outside
+    the world yields an index outside ``0..PLACEMENT_SHARD_COUNT-1`` and the
+    caller must report it rather than clamp it.
+    """
+    row = int(z_north_m // PLACEMENT_SHARD_SIZE_M)
+    col = int(x_east_m // PLACEMENT_SHARD_SIZE_M)
+    return (row, col)
