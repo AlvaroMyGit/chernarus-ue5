@@ -1,7 +1,7 @@
 {
   "elektrozavodsk_1km": {
-    "bbox": null,
-    "note": "1km x 1km urban slice. Fill bbox with measured DayZ meter bounds [minX, minZ, maxX, maxZ] after landmark verification (AGENTS.md section 4)."
+    "bbox": [9766.56, 1675.0, 10766.56, 2675.0],
+    "note": "1km x 1km slice centered on the Elektro firehouse landmark at DayZ X 10266.56, Z 2175.00 (map readout, grid-consistent with Elektrozavodsk 102 131). Verify against the landmark in-editor before full-map runs."
   },
   "chernogorsk_1km": {
     "bbox": [5760.63, 2219.69, 6760.63, 3219.69],

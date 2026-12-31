@@ -298,3 +298,30 @@ def test_bundled_chernogorsk_preset_filters_around_firehouse(tmp_path):
     data = json.loads(output.read_text(encoding="utf-8"))
     assert [obj["id"] for obj in data["objects"]] == ["firehouse"]
     assert data["objects"][0]["position"] == pytest.approx([271969.0, 626063.0, 500.0])
+
+
+def test_bundled_elektrozavodsk_preset_filters_around_firehouse(tmp_path):
+    from tiles import load_tiles
+
+    raw = {
+        "tile": "raw_elektrozavodsk",
+        "objects": [
+            {
+                "id": "elektro_firehouse",
+                "type": "land_fire_station",
+                "position": [10266.56, 5.0, 2175.0],
+            },
+            {"id": "far_away", "type": "land_iotower", "position": [100.0, 0.0, 100.0]},
+        ],
+    }
+    input_path = tmp_path / "raw.json"
+    input_path.write_text(json.dumps(raw), encoding="utf-8")
+    output = tmp_path / "placements.json"
+    report = run_placements(
+        input_path, output, tile_name="elektrozavodsk_1km", tiles=load_tiles()
+    )
+    assert report["tile"] == "elektrozavodsk_1km"
+    assert report["objects_out"] == 1
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert [obj["id"] for obj in data["objects"]] == ["elektro_firehouse"]
+    assert data["objects"][0]["position"] == pytest.approx([217500.0, 1026656.0, 500.0])
