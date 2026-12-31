@@ -1,20 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://chernarus-ue5.local/schemas/placements.schema.json",
-  "title": "Placements manifest",
-  "description": "Structured object placements dumped from a DayZ .wrp file, in UE5 coordinates.",
+  "title": "Placements manifest (UE5)",
+  "description": "Object placements converted from DayZ coordinates. Positions are UE5 centimeters; orientations are row-major 3x3 rotation matrices in the UE5 basis.",
   "type": "object",
   "required": ["tile", "objects"],
   "properties": {
     "tile": {
       "type": "string",
-      "description": "Sandbox tile identifier, e.g. elektrozavodsk_1km"
+      "description": "Tile identifier, e.g. 1km_sandbox or <raw_tile>_ue5"
     },
     "objects": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "type", "position", "rotation"],
+        "required": ["id", "type", "position", "orientation_ue5"],
         "properties": {
           "id": {
             "type": "string"
@@ -30,18 +30,19 @@
             "maxItems": 3,
             "description": "UE5 position in centimeters [X, Y, Z]"
           },
-          "rotation": {
+          "orientation_ue5": {
             "type": "array",
             "items": { "type": "number" },
-            "minItems": 3,
-            "maxItems": 3,
-            "description": "UE5 rotator in degrees [Pitch, Yaw, Roll]"
+            "minItems": 9,
+            "maxItems": 9,
+            "description": "Row-major 3x3 rotation matrix in the UE5 basis"
           },
           "scale": {
             "type": "array",
             "items": { "type": "number" },
             "minItems": 3,
-            "maxItems": 3
+            "maxItems": 3,
+            "default": [1.0, 1.0, 1.0]
           }
         }
       }
