@@ -6,7 +6,7 @@ public class ChernarusUE5EditorTarget : TargetRules
     {
         Type = TargetType.Editor;
         DefaultBuildSettings = BuildSettingsVersion.V5;
-        IncludePlatformDependencies = true;
+        IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_4;
         ExtraModuleNames.Add("ChernarusUE5");
     }
 }
