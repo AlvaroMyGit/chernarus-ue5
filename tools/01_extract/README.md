@@ -1,0 +1,77 @@
+# Phase 1 — Raw Extraction & 1 km² Sandbox Setup
+
+CLI wrappers for the offline extraction pipeline. Binary `.pbo` / `.wrp`
+payloads are handled by external tools (e.g. Mikero's Tools); this package
+only builds their commands and structures their JSON output. Binary payloads
+are never loaded into Python or LLM context.
+
+## Commands
+
+Run from `tools/` with `uv`:
+
+```bash
+# Convert raw placements JSON -> validated UE5 manifest (DayZ m -> UE5 cm)
+uv run python 01_extract/extract.py placements \
+  --input raw_data/raw_placements.json \
+  --output staging/placements.json \
+  --bbox 0 0 1000 1000 --sandbox
+
+# Preview without writing anything
+uv run python 01_extract/extract.py placements --input raw.json --output out.json --dry-run
+
+# Unpack a .pbo archive (external extractor, auto-discovered or explicit)
+uv run python 01_extract/extract.py unpack \
+  --pbo raw_data/example.pbo --output raw_data/example \
+  --extractor-cmd 'PboExtract {input} {output}' --dry-run
+
+# Export heightmap / splatmaps from a .wrp
+uv run python 01_extract/extract.py heightmap \
+  --wrp raw_data/example.wrp --output staging/example \
+  --extractor-cmd '<wrp-tool> {input} {output}' --dry-run
+```
+
+## Flags
+
+- `--bbox minX minZ maxX maxZ` — spatial filter in DayZ meters (X east, Z north)
+- `--sandbox` — label the output tile `1km_sandbox`; requires `--bbox`
+- `--dry-run` — print the plan, write nothing
+- `--force` — ignore the hash/mtime cache
+
+Outputs are cached in `.extract_cache.json` next to the output: unchanged
+sources (mtime+size, falling back to SHA-256) are skipped so batch runs are
+idempotent and resumable.
+
+## Raw placements format
+
+The `placements` input is the structured JSON dump of a `.wrp` (produced by
+your external WRP extractor):
+
+```json
+{
+  "tile": "raw_elektrozavodsk",
+  "objects": [
+    {
+      "id": "obj_0001",
+      "type": "land_coastal_tower",
+      "position": [100.0, 5.0, 200.0],
+      "orientation_dayz": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      "scale": [1.0, 1.0, 1.0]
+    }
+  ]
+}
+```
+
+- `position`: DayZ meters `[x_east, y_elevation, z_north]`
+- `orientation_dayz`: row-major 3x3 orientation matrix (defaults to identity)
+
+The output manifest uses UE5 centimeters and a basis-remapped orientation
+matrix (`R_ue = M * R_dayz * M^T`); positions come from
+`tools/03_coord_transform/config.py`. Output is validated by pydantic models
+and conforms to `tools/schemas/placements.schema.json`.
+
+## Before full-map runs
+
+1. Verify transforms against known landmarks in the 1 km × 1 km sandbox tile.
+2. Euler rotator extraction from orientation matrices can be added once the
+   basis remap is verified in-editor (avoid naive Euler negation).
+3. Keep all test runs behind `--sandbox` / `--bbox` / `--dry-run`.
