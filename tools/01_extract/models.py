@@ -1,6 +1,6 @@
 """Pydantic models for extraction manifests (raw DayZ input and UE5 output)."""
 
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -34,14 +34,58 @@ class PlacementUE5(BaseModel):
     type: str
     position: List[float] = Field(min_length=3, max_length=3)
     orientation_ue5: List[float] = Field(min_length=9, max_length=9)
-    scale: List[float] = Field(min_length=3, max_length=3)
+    scale: List[float] = Field(
+        default_factory=lambda: list(UNIT_SCALE), min_length=3, max_length=3
+    )
+
+
+class PlacementShard(BaseModel):
+    """World Partition shard metadata stored on a sharded manifest."""
+
+    row: int
+    col: int
+    size_m: float = Field(gt=0)
 
 
 class PlacementsManifest(BaseModel):
     """Validated UE5 placements manifest, ready for Editor Python ingestion."""
 
+    schema_version: Literal[2]
     tile: str
     objects: List[PlacementUE5]
+    shard: Optional[PlacementShard] = None
+
+
+class ShardBounds(BaseModel):
+    """UE5 XY bounds for one placement shard, in centimeters."""
+
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+
+
+class ShardIndexEntry(BaseModel):
+    """One non-empty shard in ``shards_index.json``."""
+
+    file: str
+    row: int
+    col: int
+    object_count: int = Field(ge=0)
+    bounds_ue_cm: ShardBounds
+
+
+class ShardsIndex(BaseModel):
+    """Index and totals for a directory of placement shards."""
+
+    schema_version: Literal[2]
+    tile: str
+    objects_in: int = Field(ge=0)
+    objects_out: int = Field(ge=0)
+    shard_count: int = Field(ge=0)
+    shards: List[ShardIndexEntry]
+    out_of_world: List[ShardIndexEntry]
+    out_of_world_objects: int = Field(ge=0)
 
 
 class TerrainGridManifest(BaseModel):

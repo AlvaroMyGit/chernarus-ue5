@@ -13,6 +13,7 @@ from typing import Optional, Sequence
 
 from common import CACHE_FILENAME, fingerprint, is_fresh, load_cache, save_cache
 from models import RawPlacement
+from transform import config
 
 IDENTITY_3X3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
 DEGENERATE_EPSILON = 1.0e-6
@@ -80,6 +81,17 @@ def normalize_transform(matrix: Sequence[float]) -> tuple[list[float], list[floa
     orientation: list[float] = []
     for row in range(3):
         orientation.extend(value / scales[row] for value in values[row * 3 : row * 3 + 3])
+
+    # A negative determinant is a mirror, not a proper rotation.  Move the
+    # mirror to the first local scale axis without changing any input row:
+    # (-scale[0]) * (-orientation_row[0]) == scale[0] * orientation_row[0].
+    a, b, c = orientation[0:3]
+    d, e, f = orientation[3:6]
+    g, h, i = orientation[6:9]
+    determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+    if determinant < 0:
+        orientation[0:3] = [-value for value in orientation[0:3]]
+        scales[0] = -scales[0]
     return orientation, scales, False
 
 
@@ -124,46 +136,109 @@ def _read_existing_json(path: Path) -> None:
         raise ValueError(f"refusing to overwrite unrecognized placements output: {path}")
 
 
+def _new_accumulator() -> dict:
+    return {
+        "objects_out": 0,
+        "degenerate_objects": 0,
+        "mirrored_objects": 0,
+        "non_uniform_scale_objects": 0,
+        "out_of_world_objects": 0,
+        "out_of_world_shards": {},
+    }
+
+
+def _accumulate_placement(accumulator: dict, placement: dict, degenerate: bool) -> None:
+    scale = placement["scale"]
+    position = placement["position"]
+    accumulator["objects_out"] += 1
+    accumulator["degenerate_objects"] += int(degenerate)
+    # normalize_transform moves a negative determinant to scale[0].  A
+    # degenerate transform returns before that mirror handling.
+    accumulator["mirrored_objects"] += int(not degenerate and scale[0] < 0)
+    accumulator["non_uniform_scale_objects"] += int(max(scale) - min(scale) > 1.0e-3)
+    row, col = config.placement_shard(position[0], position[2])
+    count = config.PLACEMENT_SHARD_COUNT
+    if not (0 <= row < count and 0 <= col < count):
+        accumulator["out_of_world_objects"] += 1
+        key = (row, col)
+        shard = accumulator["out_of_world_shards"].setdefault(
+            key, {"row": row, "col": col, "object_count": 0}
+        )
+        shard["object_count"] += 1
+
+
+def _accumulator_report(accumulator: dict) -> dict:
+    out_of_world = sorted(
+        accumulator["out_of_world_shards"].values(), key=lambda value: (value["row"], value["col"])
+    )
+    return {
+        "objects_out": accumulator["objects_out"],
+        "degenerate_objects": accumulator["degenerate_objects"],
+        "mirrored_objects": accumulator["mirrored_objects"],
+        "non_uniform_scale_objects": accumulator["non_uniform_scale_objects"],
+        "out_of_world_objects": accumulator["out_of_world_objects"],
+        "out_of_world_count": accumulator["out_of_world_objects"],
+        "out_of_world": out_of_world,
+    }
+
+
 def run_wrp_dump(
     source: Path,
-    output: Path,
+    output: Optional[Path] = None,
     reader_path: Optional[Path] = None,
     bbox: Optional[Sequence[float]] = None,
     dry_run: bool = False,
     force: bool = False,
+    stats_only: bool = False,
 ) -> dict:
-    """Dump WRP objects, optionally limited to a DayZ-meter bbox."""
+    """Dump WRP objects, or collect full-map statistics without writing JSON."""
     source = Path(source)
-    output = Path(output)
+    output = Path(output) if output is not None else None
     bbox = normalize_bbox(bbox)
     if not source.is_file():
         raise ValueError(f"source WRP not found: {source}")
-    if source.resolve() == output.resolve():
+    if not stats_only and output is None:
+        raise ValueError("wrp-placements requires --output unless --stats-only is used")
+    if output is not None and source.resolve() == output.resolve():
         raise ValueError("output must not overwrite the source WRP")
 
     tile = f"raw_{source.stem.lower()}"
     report = {
         "command": "wrp-placements",
         "source": str(source),
-        "output": str(output),
+        "output": str(output) if output is not None else None,
         "tile": tile,
         "bbox": bbox,
         "reader_path": str(reader_path) if reader_path is not None else None,
         "dry_run": dry_run,
+        "stats_only": stats_only,
     }
-    if dry_run:
-        report["objects_in"] = None
-        report["objects_out"] = None
-        report["skipped"] = False
+    if dry_run and not stats_only:
+        # Preserve the original cheap dry-run behavior for single-file dumps.
+        report.update(
+            {
+                "objects_in": None,
+                "objects_out": None,
+                "degenerate_objects": None,
+                "mirrored_objects": None,
+                "non_uniform_scale_objects": None,
+                "out_of_world_objects": None,
+                "out_of_world_count": None,
+                "out_of_world": [],
+                "skipped": False,
+            }
+        )
         return report
 
-    cache_path = output.parent / CACHE_FILENAME
-    cache = load_cache(cache_path)
-    cache_key = str(output)
-    entry = cache.get(cache_key)
+    cache_path = output.parent / CACHE_FILENAME if output is not None else None
+    cache = load_cache(cache_path) if cache_path is not None else {}
+    cache_key = str(output) if output is not None else None
+    entry = cache.get(cache_key) if cache_key is not None else None
     if (
-        not force
+        not stats_only
+        and not force
         and entry
+        and entry.get("normalization_version") == 2
         and entry.get("bbox") == bbox
         and entry.get("tile") == tile
         and output.exists()
@@ -171,16 +246,24 @@ def run_wrp_dump(
     ):
         report.update(
             {
-                "objects_in": entry.get("objects_in"),
-                "objects_out": entry.get("objects_out"),
-                "degenerate_objects": entry.get("degenerate_objects", 0),
-                "skipped": True,
+                key: entry.get(key)
+                for key in (
+                    "objects_in",
+                    "objects_out",
+                    "degenerate_objects",
+                    "mirrored_objects",
+                    "non_uniform_scale_objects",
+                    "out_of_world_objects",
+                    "out_of_world_count",
+                    "out_of_world",
+                )
             }
         )
+        report["skipped"] = True
         return report
-    if output.exists() and not force:
+    if not stats_only and output.exists() and not force:
         raise ValueError(f"output exists and is not fresh; rerun with --force: {output}")
-    if output.exists():
+    if not stats_only and output.exists():
         _read_existing_json(output)
 
     Wrp = load_wrp_class(reader_path)
@@ -196,52 +279,62 @@ def run_wrp_dump(
         raise ValueError(f"could not parse WRP {source}: {error}") from error
 
     objects = world.objects
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output.with_name(output.name + ".tmp")
-    if temporary.exists():
-        raise ValueError(f"temporary output already exists: {temporary}")
+    objects_in = len(objects)
+    accumulator = _new_accumulator()
+    temporary = None
+    if not stats_only:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temporary = output.with_name(output.name + ".tmp")
+        if temporary.exists():
+            raise ValueError(f"temporary output already exists: {temporary}")
+        handle = temporary.open("x", encoding="utf-8")
+        handle.write('{\n  "tile": ' + json.dumps(tile) + ',\n  "objects": [')
+    else:
+        handle = None
 
-    objects_out = 0
-    degenerate_objects = 0
     try:
-        with temporary.open("x", encoding="utf-8") as handle:
-            handle.write('{\n  "tile": ' + json.dumps(tile) + ',\n  "objects": [')
-            for record in objects:
-                model_name = world.models[int(record["model"])]
-                placement, degenerate = placement_from_record(record, model_name, bbox)
-                if placement is None:
-                    continue
-                if objects_out:
+        for record in objects:
+            model_name = world.models[int(record["model"])]
+            placement, degenerate = placement_from_record(record, model_name, bbox)
+            if placement is None:
+                continue
+            _accumulate_placement(accumulator, placement, degenerate)
+            if handle is not None:
+                if accumulator["objects_out"] > 1:
                     handle.write(",")
                 handle.write("\n    ")
                 handle.write(
                     json.dumps(placement, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                 )
-                objects_out += 1
-                degenerate_objects += int(degenerate)
+        if handle is not None:
             handle.write("\n  ]\n}\n")
-        temporary.replace(output)
+            handle.close()
+            handle = None
+            temporary.replace(output)
     except Exception:
-        if temporary.exists():
+        if handle is not None:
+            handle.close()
+        if temporary is not None and temporary.exists():
             temporary.unlink()
         raise
 
-    cache[cache_key] = {
-        **fingerprint(source),
-        "bbox": bbox,
-        "tile": tile,
-        "objects_in": len(objects),
-        "objects_out": objects_out,
-        "degenerate_objects": degenerate_objects,
-    }
-    save_cache(cache_path, cache)
+    stats_report = _accumulator_report(accumulator)
+    if not stats_only:
+        cache[cache_key] = {
+            **fingerprint(source),
+            "bbox": bbox,
+            "tile": tile,
+            "normalization_version": 2,
+            "objects_in": objects_in,
+            **stats_report,
+        }
+        save_cache(cache_path, cache)
     report.update(
         {
             "wrp_version": world.version,
             "world_size_m": world.world_size,
-            "objects_in": len(objects),
-            "objects_out": objects_out,
-            "degenerate_objects": degenerate_objects,
+            "objects_in": objects_in,
+            **stats_report,
             "skipped": False,
         }
     )

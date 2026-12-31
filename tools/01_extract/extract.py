@@ -47,6 +47,7 @@ def cmd_wrp_placements(args: argparse.Namespace) -> dict:
         bbox=args.bbox,
         dry_run=args.dry_run,
         force=args.force,
+        stats_only=args.stats_only,
     )
 
 
@@ -61,6 +62,7 @@ def cmd_placements(args: argparse.Namespace) -> dict:
         force=args.force,
         tile_name=args.tile,
         tiles=tiles,
+        shard_dir=args.shard_dir,
     )
 
 
@@ -140,7 +142,12 @@ def build_parser() -> argparse.ArgumentParser:
         "wrp-placements", help="dump .wrp object placements to raw JSON"
     )
     wrp_placements.add_argument("--wrp", required=True, type=Path, help="input DayZ .wrp file")
-    wrp_placements.add_argument("--output", required=True, type=Path, help="raw placements JSON")
+    wrp_placements.add_argument("--output", required=False, type=Path, help="raw placements JSON (not used with --stats-only)")
+    wrp_placements.add_argument(
+        "--stats-only",
+        action="store_true",
+        help="collect object statistics without writing a placements file",
+    )
     wrp_placements.add_argument(
         "--reader-path",
         type=Path,
@@ -160,7 +167,12 @@ def build_parser() -> argparse.ArgumentParser:
         "placements", help="convert raw placements JSON to a validated UE5 manifest"
     )
     placements.add_argument("--input", required=True, type=Path, help="raw placements JSON")
-    placements.add_argument("--output", required=True, type=Path, help="UE5 placements JSON")
+    placements.add_argument("--output", required=False, type=Path, help="UE5 placements JSON (single-file mode)")
+    placements.add_argument(
+        "--shard-dir",
+        type=Path,
+        help="write one UE5 JSON file per placement shard and shards_index.json",
+    )
     placements.add_argument(
         "--bbox",
         type=float,

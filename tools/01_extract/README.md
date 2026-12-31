@@ -80,6 +80,11 @@ uv run python 01_extract/extract.py placements \
 - `--tiles-file PATH` — override the bundled tile presets file
 - `--dry-run` — print the plan, write nothing
 - `--force` — ignore the hash/mtime cache
+- `--shard-dir DIR` — `placements` writes version 2 UE5 shard JSON files and
+  `shards_index.json` instead of one `--output` file. Shard assignment uses the
+  original DayZ position and the configured 480 m grid.
+- `--stats-only` — `wrp-placements` collects counts without writing a JSON dump;
+  it can be combined with `--dry-run` for a read-only full-map statistic.
 
 ### Tile presets
 
@@ -187,6 +192,37 @@ The output manifest uses UE5 centimeters and a basis-remapped orientation
 matrix (`R_ue = M * R_dayz * M^T`); positions come from
 `tools/03_coord_transform/config.py`. Output is validated by pydantic models
 and conforms to `tools/schemas/placements.schema.json`.
+
+## Sharded placements and read-only statistics
+
+```bash
+# Preview shard counts without creating the output directory.
+uv run python 01_extract/extract.py placements \
+  --input ../raw_data/raw_chernogorsk_placements.json \
+  --shard-dir ../staging/chernogorsk_shards --tile chernogorsk_1km --dry-run
+
+# Write validated UE5 shards and their index.
+uv run python 01_extract/extract.py placements \
+  --input ../raw_data/raw_chernogorsk_placements.json \
+  --shard-dir ../staging/chernogorsk_shards --tile chernogorsk_1km
+
+# Full-map counts, with no placements JSON or cache output.
+uv run python 01_extract/extract.py wrp-placements \
+  --wrp ../raw_data/chernarusplus.wrp --stats-only --dry-run \
+  --reader-path /path/to/dayz-wrp-reader
+```
+
+Each `shard_<row>_<col>.json` has `schema_version: 2`, optional shard metadata
+(`row`, `col`, `size_m`), and the usual UE5 `objects` array. `shards_index.json`
+has its own version 2 schema, per-shard object counts and UE5 XY bounds, totals,
+and an `out_of_world` list plus `out_of_world_objects` count. Out-of-range shard
+indices are retained rather than clamped. Shard mode streams the raw input and
+validates one shard at a time; `--dry-run` computes the same totals without
+writing files.
+
+A negative determinant is normalized by negating orientation row 0 and
+`scale[0]`, preserving the original transform while retaining the mirror in the
+scale. UE5 scale components use `config.scale_dayz_to_ue5` and may be negative.
 
 ## Before full-map runs
 
