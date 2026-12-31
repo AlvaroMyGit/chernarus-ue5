@@ -8,6 +8,8 @@ Subcommands:
               with --bbox spatial filtering and --sandbox labeling.
   unpack      Unpack a .pbo archive via an external extractor.
   heightmap   Export heightmap and splatmaps via an external tool or reader.
+  landscape   Turn a heightmap export into a UE5-ready Landscape window
+              (transposed, fixed global height encoding, native vertex count).
 
 All subcommands support --dry-run; batch runs are cached by source
 hash/mtime and can be forced with --force. See README.md in this directory.
@@ -19,6 +21,7 @@ import sys
 from pathlib import Path
 
 from external import HEIGHTMAP_CANDIDATES, UNPACK_CANDIDATES, run_external
+from landscape import DEFAULT_SIZE, run_landscape
 from pipeline import run_placements
 from tiles import bbox_around, load_tiles
 from wrp_dump import run_wrp_dump
@@ -108,6 +111,20 @@ def cmd_heightmap(args: argparse.Namespace) -> dict:
     )
     report["command"] = "heightmap"
     return report
+
+
+def cmd_landscape(args: argparse.Namespace) -> dict:
+    tiles = load_tiles(args.tiles_file) if args.tile and args.tiles_file else None
+    return run_landscape(
+        terrain_dir=args.terrain_dir,
+        output=args.output,
+        size=args.size,
+        center=args.center,
+        tile_name=args.tile,
+        tiles=tiles,
+        dry_run=args.dry_run,
+        force=args.force,
+    )
 
 
 def add_common_flags(parser: argparse.ArgumentParser) -> None:
@@ -206,6 +223,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(heightmap)
     heightmap.set_defaults(func=cmd_heightmap)
+
+    landscape = subparsers.add_parser(
+        "landscape",
+        help="export a UE5-ready Landscape heightmap window from a terrain export",
+    )
+    landscape.add_argument(
+        "--terrain-dir", required=True, type=Path, help="output directory of 'heightmap'"
+    )
+    landscape.add_argument("--output", required=True, type=Path, help="landscape output directory")
+    landscape.add_argument(
+        "--size",
+        type=int,
+        default=DEFAULT_SIZE,
+        help=f"Landscape vertex count per side (default {DEFAULT_SIZE})",
+    )
+    landscape.add_argument(
+        "--center",
+        type=float,
+        nargs=2,
+        metavar=("X", "Z"),
+        help="window center in DayZ meters (default: center of the exported crop)",
+    )
+    landscape.add_argument("--tile", help="center the window on a named sandbox tile preset")
+    landscape.add_argument("--tiles-file", type=Path, help="override tile presets JSON")
+    add_common_flags(landscape)
+    landscape.set_defaults(func=cmd_landscape)
 
     tile_bbox = subparsers.add_parser(
         "tile-bbox", help="compute a square sandbox bbox around a landmark center"

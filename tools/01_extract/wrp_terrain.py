@@ -16,6 +16,7 @@ from typing import Optional, Sequence
 from common import CACHE_FILENAME, fingerprint, is_fresh, load_cache, save_cache
 from models import TerrainManifest
 from tiles import load_tiles, resolve_tile
+from transform import config as coord_config
 from wrp_dump import load_wrp_class, normalize_bbox
 
 COORDINATE_NOTE = (
@@ -136,20 +137,38 @@ def write_png(path: Path, image) -> None:
         handle.write(chunk(b"IEND", b""))
 
 
-def _heightmap_png(array):
+def encode_heights(array):
+    """Encode elevations (m) as uint16 with the fixed global Landscape encoding.
+
+    The encoding does not depend on the crop, so exports of different tiles
+    share one scale.  Elevations that cannot be represented raise instead of
+    being silently clipped.
+    """
     np = _numpy()
     if not bool(np.isfinite(array).all()):
         raise ValueError("heightmap contains a non-finite elevation")
     minimum = float(array.min())
     maximum = float(array.max())
-    if maximum > minimum:
-        scale = (maximum - minimum) / 65535.0
-        values = np.rint((array - minimum) / scale).clip(0, 65535).astype(np.uint16)
-    else:
-        scale = 0.0
-        values = np.zeros(array.shape, dtype=np.uint16)
+    if minimum < coord_config.HEIGHT_MIN_M or maximum > coord_config.HEIGHT_MAX_M:
+        raise ValueError(
+            f"elevation range [{minimum}, {maximum}] m is outside the encodable range "
+            f"[{coord_config.HEIGHT_MIN_M}, {coord_config.HEIGHT_MAX_M}] m; "
+            "adjust LANDSCAPE_Z_SCALE in tools/03_coord_transform/config.py"
+        )
+    values = np.rint((array.astype(np.float64) - coord_config.HEIGHT_MIN_M) / coord_config.HEIGHT_SCALE_M)
+    return values.clip(0, 65535).astype(np.uint16)
+
+
+def _heightmap_png(array):
+    values = encode_heights(array)
     # The reader's NPY grids are south-up; PNG previews are north-up.
-    return np.flipud(values), minimum, maximum, scale
+    np = _numpy()
+    return (
+        np.flipud(values),
+        float(array.min()),
+        float(array.max()),
+        coord_config.HEIGHT_SCALE_M,
+    )
 
 
 def _grid_info(
@@ -224,6 +243,7 @@ def run_wrp_terrain(
         and entry
         and entry.get("bbox") == bbox
         and entry.get("tile") == tile
+        and entry.get("height_encoding") == coord_config.HEIGHT_ENCODING_ID
         and manifest_path.exists()
         and is_fresh(entry, source)
     ):
@@ -280,7 +300,7 @@ def run_wrp_terrain(
     ) as temporary_name:
         temporary = Path(temporary_name)
         manifest = {
-            "schema_version": 1,
+            "schema_version": 2,
             "tile": tile,
             "source": source.name,
             "source_sha256": source_fingerprint["sha256"],
@@ -304,8 +324,10 @@ def run_wrp_terrain(
                     {
                         "min_m": minimum,
                         "max_m": maximum,
-                        "png_min_m": minimum,
+                        # Fixed global encoding: elevation = png_min_m + value * png_scale_m
+                        "png_min_m": coord_config.HEIGHT_MIN_M,
                         "png_scale_m": scale,
+                        "height_encoding": coord_config.HEIGHT_ENCODING_ID,
                     }
                 )
             else:
@@ -331,6 +353,7 @@ def run_wrp_terrain(
         **source_fingerprint,
         "bbox": bbox,
         "tile": tile,
+        "height_encoding": coord_config.HEIGHT_ENCODING_ID,
         "files": sorted(planned_files),
         "heightmap_shape": manifest["heightmap"]["shape"],
         "surface_index_shape": manifest["surface_index"]["shape"],

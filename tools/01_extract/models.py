@@ -64,12 +64,14 @@ class HeightmapTerrainGridManifest(TerrainGridManifest):
     max_m: float
     png_min_m: float
     png_scale_m: float
+    # Id of the fixed global encoding (config.HEIGHT_ENCODING_ID); absent in v1 exports.
+    height_encoding: Optional[str] = None
 
 
 class TerrainManifest(BaseModel):
     """Validated metadata for a WRP heightmap and index/splatmap export."""
 
-    schema_version: int = 1
+    schema_version: int = 2
     tile: str
     source: str
     source_sha256: str
@@ -87,3 +89,32 @@ class TerrainManifest(BaseModel):
     sound_map: TerrainGridManifest
     materials: List[str]
     coordinate_note: str
+
+
+class LandscapeManifest(BaseModel):
+    """UE5 Landscape import description for one native-resolution window.
+
+    ``heightmap_png``/``heightmap_r16`` are already in UE orientation: image
+    row index = +Y_UE (east), column index = +X_UE (north).
+    """
+
+    schema_version: int = 1
+    tile: str
+    source_terrain: str
+    source_sha256: str
+    height_encoding: str
+    size: int
+    quads: int
+    cell_size_m: float
+    window_cells: List[int] = Field(min_length=2, max_length=2)
+    origin_dayz_m: List[float] = Field(min_length=2, max_length=2)
+    extent_m: float
+    location_ue_cm: List[float] = Field(min_length=3, max_length=3)
+    scale_ue: List[float] = Field(min_length=3, max_length=3)
+    min_elevation_m: float
+    max_elevation_m: float
+    center_dayz_m: List[float] = Field(min_length=2, max_length=2)
+    center_ue_cm: List[float] = Field(min_length=3, max_length=3)
+    heightmap_png: str
+    heightmap_r16: str
+    orientation_note: str

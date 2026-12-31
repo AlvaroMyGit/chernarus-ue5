@@ -104,8 +104,12 @@ idempotent and resumable.
 Reader-based `heightmap` writes these files into the output directory:
 
 - `heightmap.npy` — float32 elevations in meters, south-up `[row=z/cell, col=x/cell]`.
-- `heightmap.png` — 16-bit, north-up grayscale. Decode with `heightmap.png_min_m`
-  and `heightmap.png_scale_m` from `terrain_manifest.json`.
+- `heightmap.png` — 16-bit, north-up grayscale **preview** (not for UE import).
+  It uses the fixed global encoding from `03_coord_transform/config.py`
+  (`elevation_m = png_min_m + value * png_scale_m`, currently -512 m and 1/64 m),
+  so it no longer depends on the crop and tiles share one scale. Elevations
+  outside ±512 m raise instead of clipping. Exports made before this change
+  (manifest `schema_version` 1) need `--force` to refresh.
 - `surface_index.*`, `material_index.*`, `geography.*`, and `sound_map.*` — NPY
   source grids plus lossless 16-bit, north-up index/mask PNGs.
 - `terrain_manifest.json` — validated pydantic metadata, including requested and
@@ -115,6 +119,44 @@ The index maps describe WRP surface/material/geography data; they are not the
 satellite `.paa` textures themselves. Satellite texture extraction/conversion is
 a Phase 2 task. NPY grids remain south-up so their row/column indices match the
 WRP; PNGs are flipped north-up for image consumers.
+
+## UE5 Landscape export
+
+`landscape` turns a `heightmap` export into a native-resolution window that UE5
+can import without resampling. It reads only `heightmap.npy` and
+`terrain_manifest.json` (no WRP reader needed):
+
+```bash
+# 1. Export a crop big enough for a 253x253-vertex window (1890 m at 7.5 m cells).
+#    If the crop is too small, `landscape` prints the exact bbox to use.
+uv run python 01_extract/extract.py heightmap \
+  --wrp ../raw_data/chernarusplus.wrp --output ../staging/chernogorsk_terrain \
+  --reader-path /path/to/dayz-wrp-reader --bbox 5317.5 1777.5 7215 3675 --sandbox --force
+
+# 2. Window centered on the Cherno firehouse preset (or --center X Z)
+uv run python 01_extract/extract.py landscape \
+  --terrain-dir ../staging/chernogorsk_terrain \
+  --output ../staging/chernogorsk_landscape --tile chernogorsk_1km --size 253
+```
+
+Outputs: `landscape_heightmap.r16` (little-endian uint16) and `.png`, plus
+`landscape_manifest.json` (validated by `LandscapeManifest`) with the actor
+location, scale and expected center position for in-editor checks.
+
+- **Orientation:** the image is the transpose of the NPY, so image row = east
+  (+Y_UE) and column = north (+X_UE). No flip needed on import.
+- **Encoding:** `z_cm = (value - 32768) / 128 * ZScale`, with ZScale fixed at
+  `LANDSCAPE_Z_SCALE` (200). Sea level is value 32768, so the actor Z equals
+  `LANDSCAPE_ORIGIN_OFFSET_Z`.
+- **Size:** `--size` must be a valid Landscape vertex count (127, 253, 505,
+  1009, 2017, 4033, 8129). Full-map resampling (2048 samples is not valid) is a
+  separate decision.
+- **Placement:** the actor location comes from the window's absolute DayZ origin
+  (the crop snaps to the 7.5 m grid, so the preset bbox is not used). XY scale is
+  `cell_size_m * 100` (750).
+- **Unverified in-editor:** samples are assumed to sit on grid nodes
+  (`[r, c]` at `x = c * cell`, `z = r * cell`). Check that the actor center
+  matches `center_ue_cm` at the firehouse before trusting it.
 
 ## Raw placements format
 
