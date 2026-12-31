@@ -18,9 +18,11 @@ from pathlib import Path
 
 from external import HEIGHTMAP_CANDIDATES, UNPACK_CANDIDATES, run_external
 from pipeline import run_placements
+from tiles import load_tiles
 
 
 def cmd_placements(args: argparse.Namespace) -> dict:
+    tiles = load_tiles(args.tiles_file) if args.tile else None
     return run_placements(
         input_path=args.input,
         output_path=args.output,
@@ -28,6 +30,8 @@ def cmd_placements(args: argparse.Namespace) -> dict:
         sandbox=args.sandbox,
         dry_run=args.dry_run,
         force=args.force,
+        tile_name=args.tile,
+        tiles=tiles,
     )
 
 
@@ -79,7 +83,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="spatial filter in DayZ meters (X east, Z north)",
     )
     placements.add_argument(
-        "--sandbox", action="store_true", help="label output tile 1km_sandbox (requires --bbox)"
+        "--sandbox", action="store_true", help="label output tile 1km_sandbox (requires --bbox or --tile)"
+    )
+    placements.add_argument(
+        "--tile",
+        help="named sandbox tile preset; bbox comes from the presets file unless --bbox is given",
+    )
+    placements.add_argument(
+        "--tiles-file",
+        type=Path,
+        help="override tile presets JSON (default: bundled sandbox_tiles.json)",
     )
     add_common_flags(placements)
     placements.set_defaults(func=cmd_placements)

@@ -10,6 +10,7 @@ from typing import List, Optional, Sequence
 
 from common import CACHE_FILENAME, fingerprint, is_fresh, load_cache, load_json, save_cache, write_json
 from models import PlacementsManifest, PlacementUE5, RawManifest
+from tiles import resolve_tile
 from transform import dayz_orientation_to_ue5, position_dayz_to_ue5
 
 
@@ -45,12 +46,11 @@ def run_placements(
     sandbox: bool = False,
     dry_run: bool = False,
     force: bool = False,
+    tile_name: Optional[str] = None,
+    tiles: Optional[dict] = None,
 ) -> dict:
-    if sandbox and bbox is None:
-        raise ValueError("--sandbox requires --bbox so the 1km slice stays bounded")
-
     raw = RawManifest.model_validate(load_json(input_path))
-    tile = "1km_sandbox" if sandbox else f"{raw.tile}_ue5"
+    tile, bbox = resolve_tile(raw.tile, tile_name, bbox, sandbox, tiles or {})
     manifest = build_ue5_manifest(raw, tile, bbox)
 
     report = {

@@ -153,3 +153,92 @@ def test_missing_extractor_fails_clearly(tmp_path):
             cmd_template=None,
             candidates=["definitely-not-an-extractor"],
         )
+
+
+@pytest.fixture
+def tiles_file(tmp_path):
+    path = tmp_path / "tiles.json"
+    path.write_text(
+        json.dumps(
+            {
+                "test_tile": {"bbox": BBOX},
+                "unmeasured_tile": {"bbox": None},
+                "far_tile": {"bbox": [5000.0, 5000.0, 6000.0, 6000.0]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_tile_preset_supplies_bbox_and_label(raw_input, tmp_path, tiles_file):
+    from tiles import load_tiles
+
+    output = tmp_path / "placements.json"
+    report = run_placements(
+        raw_input, output, tile_name="test_tile", tiles=load_tiles(tiles_file)
+    )
+    assert report["tile"] == "test_tile"
+    assert report["objects_out"] == 1
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert data["tile"] == "test_tile"
+
+
+def test_unknown_tile_rejected(raw_input, tmp_path):
+    with pytest.raises(ValueError, match="unknown tile"):
+        run_placements(raw_input, tmp_path / "out.json", tile_name="nope", tiles={})
+
+
+def test_unmeasured_tile_requires_explicit_bbox(raw_input, tmp_path, tiles_file):
+    from tiles import load_tiles
+
+    tiles = load_tiles(tiles_file)
+    with pytest.raises(ValueError, match="no measured bbox"):
+        run_placements(raw_input, tmp_path / "out.json", tile_name="unmeasured_tile", tiles=tiles)
+    report = run_placements(
+        raw_input,
+        tmp_path / "out.json",
+        bbox=BBOX,
+        tile_name="unmeasured_tile",
+        tiles=tiles,
+    )
+    assert report["objects_out"] == 1
+
+
+def test_explicit_bbox_overrides_preset(raw_input, tmp_path, tiles_file):
+    from tiles import load_tiles
+
+    output = tmp_path / "placements.json"
+    report = run_placements(
+        raw_input,
+        output,
+        bbox=BBOX,
+        tile_name="far_tile",
+        tiles=load_tiles(tiles_file),
+    )
+    assert report["tile"] == "far_tile"
+    assert report["objects_out"] == 1
+
+
+def test_cli_tile_workflow(raw_input, tmp_path, tiles_file, capsys):
+    import extract
+
+    output = tmp_path / "cli_placements.json"
+    exit_code = extract.main(
+        [
+            "placements",
+            "--input",
+            str(raw_input),
+            "--output",
+            str(output),
+            "--tile",
+            "test_tile",
+            "--tiles-file",
+            str(tiles_file),
+        ]
+    )
+    assert exit_code == 0
+    assert output.exists()
+    report = json.loads(capsys.readouterr().out)
+    assert report["tile"] == "test_tile"
+    assert report["objects_out"] == 1
