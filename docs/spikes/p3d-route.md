@@ -11,7 +11,7 @@ Date: 2026-12-31. Test asset: `dz\structures\residential\sheds\shed_m1.p3d`
 | Unpack PBO | `DayZ Tools\Bin\PboUtils\BankRev.exe -f <dest> <pbo>` | Works. 861 MB PBO gave 2,214 files (301 `.p3d`, 1,355 `.paa`, 555 `.rvmat`) in about a minute. |
 | `.paa` to PNG | `DayZ Tools\Bin\ImageToPAA\ImageToPAA.exe <src.paa> <dst.png>` | Works (`hutch_001_co.paa` to 1024x1024 RGBA PNG). No special arguments. |
 | `.rvmat` to text | `DayZ Tools\Bin\CfgConvert\CfgConvert.exe -txt -dst <dst> <src>` | Works. Source files are rapified (`raP`); output is plain config text with `Stage1..N` texture paths. |
-| `.p3d` format | header read (4 bytes) | **All 301 models are `ODOL` v56 (binarized).** Blender cannot import ODOL. |
+| `.p3d` format | header read (first 8 bytes: magic `ODOL` in bytes 0 to 3, little-endian version `38 00 00 00` = 56 in bytes 4 to 7; both fields read on all 301 files) | **All 301 models are `ODOL` v56 (binarized).** Blender cannot import ODOL. |
 | `.p3d` to mesh | Blender 5.3.1 headless plus DayZ Object Builder add-on v5.1.2 | Works for ODOL v56. See Result below. |
 | FBX into UE 5.4 | `AssetImportTask`, headless | Works; axis fix needed (`docs/contracts/mesh_axes.md`). |
 
