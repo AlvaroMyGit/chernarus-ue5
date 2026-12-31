@@ -1,0 +1,132 @@
+# Work plan: Claude + Mistral Vibe
+
+Operating rules live in [`COLLABORATION.md`](../COLLABORATION.md) (branches, PR
+tags, stacking, auto-fix). Architecture and conventions live in
+[`AGENTS.md`](../AGENTS.md). This file says **who builds what, in what order,
+and where the hand-offs are**. Update the status column in the PR that changes
+it. Last reviewed: 2026-12-31, `main` at `febd54c`.
+
+## Goal and milestones
+
+| Milestone | Done when | Needs |
+|---|---|---|
+| **M1: Cherno sandbox, placeholders** | 253x253 Landscape plus every Cherno-tile placement as a cube at the right position, orientation and height, checked at the firehouse | sharded placements, Landscape import script |
+| **M2: Real meshes** | Cherno buildings and props render with textures | DayZ Tools or Mikero (p3d to FBX), mesh-axis contract |
+| **M3: Virtual loot** | Loot spawns near a player from CLE data, despawns when they leave | CLE parsers, loot subsystem |
+| **M4: Survival loop** | Inventory, movement and survival stats work under `Net PktLag=100` | M1 plus Phase 5 C++ |
+
+M1 and M3 do not depend on each other, so they run in parallel. M2 is the
+riskiest item (ODOL `.p3d` is not readable by Blender), so its spike (B3)
+starts first among the Claude slices.
+
+## Ownership
+
+| Area | Owner | Others may |
+|---|---|---|
+| `tools/03_coord_transform/config.py` and the coordinate contract | Claude | request changes in a PR note |
+| `ChernarusUE5/**` (C++, `Content/Python`, config) | Claude | review only |
+| `docs/contracts/**` | Claude | review only |
+| `tools/01_extract/**`, `tools/schemas/**` | Mistral | Claude reviews |
+| `tools/02_blender_convert/**`, `tools/04_cle_parser/**` | Mistral | Claude reviews |
+| `tools/tests/**` | author of the code under test | |
+| `pyproject.toml`, `uv.lock` | whoever adds the dependency | serialize; do not edit in parallel |
+
+Two agents never write the same file at the same time. If a slice needs a file
+owned by the other agent, put the request in the PR and let the owner make the
+change, or agree an exact one-function exception in the brief.
+
+## Contracts (the hand-off boundaries)
+
+Each arrow is a versioned file format, validated by a schema before the next
+stage reads it. A schema change is a contract change: it needs a version bump
+and a note in the PR.
+
+```
+.wrp ──01_extract──► placements shards (JSON) ──► UE assemble_world.py   (Claude)
+.wrp ──01_extract──► terrain NPY/PNG ──landscape──► .r16 + manifest ──► UE import   (Claude)
+types.xml etc ──04_cle_parser──► loot DataTable CSV/JSON ──► UE loot subsystem   (Claude)
+.p3d ──02_blender_convert──► FBX + materials.json ──► UE import_assets.py   (Claude)
+```
+
+Rules for the contracts:
+- Mistral emits data in DayZ units. UE conversion goes through `config.py`
+  only. Nothing else hardcodes an axis, a scale or a rotation.
+- Rotation conventions are decided by Claude from Mistral's report, never
+  guessed in a parser.
+- Every command has `--dry-run`, `--tile` or `--bbox`, caching, and a pydantic
+  or JSON-schema check, per `AGENTS.md`.
+
+## Slices
+
+Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
+
+### Track A: Mistral (one active branch by default; one exception)
+
+| # | Slice | Branch | Scope | Status |
+|---|---|---|---|---|
+| A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests | todo |
+| A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent) | todo |
+| A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the Claude spike defines the route: headless Blender batch, `.paa` to PNG, rvmat to `materials.json` | blocked on B3 |
+
+Order is A1 then A2. A1 is smaller and unblocks M1.
+
+**Exception:** A2 may run in parallel with A1 only when A1 is stalled (waiting
+on review or blocked on a decision) and the human approver says so. The two
+must have disjoint file scopes: A1 touches `tools/01_extract/**` and the
+placements schema; A2 touches `tools/04_cle_parser/**`, `loot_*` schemas and
+its own tests. Neither edits `pyproject.toml` or `uv.lock` while the other
+branch is open, and A2's one `config.py` helper is requested from Claude, not
+written by Mistral. Both branches start from the same `main` SHA. If A1's
+review forces changes outside its scope, stop A2 and serialize.
+
+### Track B: Claude
+
+| # | Slice | Branch | Scope | Status |
+|---|---|---|---|---|
+| B0 | UE module bring-up | `claude/ue-module-bringup` | plugins in `.uproject`, clean editor build | done (PR 8) |
+| B1 | Mesh-axis contract | `claude/mesh-axis-contract` | `docs/contracts/mesh_axes.md`: p3d to FBX axis and scale settings that match `transform.py` | todo |
+| B2 | Landscape import and landmark check | `claude/landscape-import` | `Content/Python/import_landscape.py`, spawn markers at the Cherno firehouse, verify position, height and north/east in the editor | todo |
+| B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route | todo |
+| B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | blocked on A1, B2 |
+| B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable rows, proximity materialization | blocked on A2 |
+| B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
+| B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
+
+Mistral may take a scoped, single-component piece of B6 (for example the pure
+grid-occupancy and rotation math with unit tests) once its header exists.
+Replication and anything multi-module stays with Claude.
+
+## Cadence
+
+1. Claude writes a **brief** per Mistral slice: branch, base SHA, owned files,
+   inputs and expected counts, acceptance checks, and what not to touch.
+2. The human pastes the brief to Mistral. Mistral opens a `[Vibe]` PR with the
+   template filled in. It does not merge its own PR.
+3. Claude reviews the PR diff against the contract and runs the tests. Findings
+   go in the PR as comments. Mistral fixes on its own branch.
+4. The human approves the merge. After a merge, the owner of the next slice
+   fetches `main` before branching.
+5. After each merge, update the status column here in the next PR.
+
+Stop and ask the human when: counts differ from the brief by more than the
+stated tolerance, a contract needs to change, or both agents need the same file.
+
+## Environment (this machine)
+
+| Item | State |
+|---|---|
+| UE 5.4.4, editor target builds | ready |
+| VS Build Tools (MSVC 14.38, SDK 22621) | ready |
+| Blender 5.3.1 | ready |
+| `dayz-wrp-reader` clone | ready (outside the repo, pass `--reader-path`) |
+| DayZ Server files (`types.xml` etc.) | copied to `raw_data/cle/chernarusplus/` |
+| DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert. No P: drive mounted yet. Whether it can read the game's binarized (ODOL) models is unproven; B3 decides, with Mikero as the fallback |
+| Server target build | not possible with the launcher engine; use PIE dedicated server |
+
+## Known open risks
+
+- `.p3d` is ODOL; the conversion route is unproven until B3.
+- Full-map Landscape size is undecided (2017 or 4033 vertices); not needed for
+  the sandbox.
+- Grid-node sample alignment is unverified in the editor until B2.
+- Gameplay C++ must pass the `Net PktLag=100` check before merge (`AGENTS.md`).
