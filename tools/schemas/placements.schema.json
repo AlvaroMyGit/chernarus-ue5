@@ -2,13 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://chernarus-ue5.local/schemas/placements.schema.json",
   "title": "Placements manifest (UE5)",
-  "description": "Object placements converted from DayZ coordinates. Positions are UE5 centimeters; orientations are row-major 3x3 rotation matrices in the UE5 basis.",
+  "description": "Version 2 object placements converted from DayZ coordinates. Positions are UE5 centimeters; orientations are row-major 3x3 matrices in the UE5 basis. A shard manifest additionally carries its shard metadata.",
   "type": "object",
-  "required": ["tile", "objects"],
+  "required": ["schema_version", "tile", "objects"],
   "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2,
+      "default": 2
+    },
     "tile": {
       "type": "string",
       "description": "Tile identifier, e.g. 1km_sandbox or <raw_tile>_ue5"
+    },
+    "shard": {
+      "type": "object",
+      "description": "Optional World Partition shard metadata",
+      "required": ["row", "col", "size_m"],
+      "properties": {
+        "row": { "type": "integer" },
+        "col": { "type": "integer" },
+        "size_m": { "type": "number", "exclusiveMinimum": 0 }
+      }
     },
     "objects": {
       "type": "array",
@@ -35,14 +50,15 @@
             "items": { "type": "number" },
             "minItems": 9,
             "maxItems": 9,
-            "description": "Row-major 3x3 rotation matrix in the UE5 basis"
+            "description": "Row-major 3x3 matrix in the UE5 basis; negative scale is carried separately"
           },
           "scale": {
             "type": "array",
             "items": { "type": "number" },
             "minItems": 3,
             "maxItems": 3,
-            "default": [1.0, 1.0, 1.0]
+            "default": [1.0, 1.0, 1.0],
+            "description": "UE5 local-axis scale; negative components encode mirrors"
           }
         }
       }
