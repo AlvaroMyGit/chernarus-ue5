@@ -16,6 +16,12 @@ uv run python 01_extract/extract.py placements \
   --output staging/placements.json \
   --bbox 0 0 1000 1000 --sandbox
 
+# Use a named sandbox tile preset instead of a manual bbox
+uv run python 01_extract/extract.py placements \
+  --input raw_data/raw_placements.json \
+  --output staging/placements.json \
+  --tile elektrozavodsk_1km
+
 # Preview without writing anything
 uv run python 01_extract/extract.py placements --input raw.json --output out.json --dry-run
 
@@ -33,9 +39,19 @@ uv run python 01_extract/extract.py heightmap \
 ## Flags
 
 - `--bbox minX minZ maxX maxZ` — spatial filter in DayZ meters (X east, Z north)
-- `--sandbox` — label the output tile `1km_sandbox`; requires `--bbox`
+- `--sandbox` — label the output tile `1km_sandbox`; requires `--bbox` or `--tile`
+- `--tile NAME` — use a named preset from `sandbox_tiles.json` (label and bbox)
+- `--tiles-file PATH` — override the bundled tile presets file
 - `--dry-run` — print the plan, write nothing
 - `--force` — ignore the hash/mtime cache
+
+### Tile presets
+
+`sandbox_tiles.json` defines named 1 km × 1 km slices. A tile's `bbox` stays
+`null` until it has been measured against known landmarks — the CLI then
+requires an explicit `--bbox` rather than guessing coordinates. An explicit
+`--bbox` always overrides the preset's stored bbox. Measure and fill in presets
+before full-map runs (see "Before full-map runs" below).
 
 Outputs are cached in `.extract_cache.json` next to the output: unchanged
 sources (mtime+size, falling back to SHA-256) are skipped so batch runs are
