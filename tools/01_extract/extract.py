@@ -2,6 +2,8 @@
 """Phase 1 extraction CLI.
 
 Subcommands:
+  wrp-placements  Dump .wrp object placements to raw JSON via an external
+                  OPRW reader, with optional DayZ-meter bbox filtering.
   placements  Raw .wrp placements JSON -> schema-validated UE5 manifest,
               with --bbox spatial filtering and --sandbox labeling.
   unpack      Unpack a .pbo archive via an external extractor.
@@ -19,6 +21,7 @@ from pathlib import Path
 from external import HEIGHTMAP_CANDIDATES, UNPACK_CANDIDATES, run_external
 from pipeline import run_placements
 from tiles import bbox_around, load_tiles
+from wrp_dump import run_wrp_dump
 
 
 def cmd_tile_bbox(args: argparse.Namespace) -> dict:
@@ -30,6 +33,17 @@ def cmd_tile_bbox(args: argparse.Namespace) -> dict:
         "bbox": bbox,
         "preset_entry": {"bbox": bbox},
     }
+
+
+def cmd_wrp_placements(args: argparse.Namespace) -> dict:
+    return run_wrp_dump(
+        source=args.wrp,
+        output=args.output,
+        reader_path=args.reader_path,
+        bbox=args.bbox,
+        dry_run=args.dry_run,
+        force=args.force,
+    )
 
 
 def cmd_placements(args: argparse.Namespace) -> dict:
@@ -80,6 +94,26 @@ def add_common_flags(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="extract", description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    wrp_placements = subparsers.add_parser(
+        "wrp-placements", help="dump .wrp object placements to raw JSON"
+    )
+    wrp_placements.add_argument("--wrp", required=True, type=Path, help="input DayZ .wrp file")
+    wrp_placements.add_argument("--output", required=True, type=Path, help="raw placements JSON")
+    wrp_placements.add_argument(
+        "--reader-path",
+        type=Path,
+        help="path to a dayz-wrp-reader checkout (otherwise use PYTHONPATH)",
+    )
+    wrp_placements.add_argument(
+        "--bbox",
+        type=float,
+        nargs=4,
+        metavar=("MINX", "MINZ", "MAXX", "MAXZ"),
+        help="optional DayZ-meter filter applied while dumping (X east, Z north)",
+    )
+    add_common_flags(wrp_placements)
+    wrp_placements.set_defaults(func=cmd_wrp_placements)
 
     placements = subparsers.add_parser(
         "placements", help="convert raw placements JSON to a validated UE5 manifest"

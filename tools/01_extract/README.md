@@ -1,9 +1,10 @@
 # Phase 1 — Raw Extraction & 1 km² Sandbox Setup
 
 CLI wrappers for the offline extraction pipeline. Binary `.pbo` / `.wrp`
-payloads are handled by external tools (e.g. Mikero's Tools); this package
-only builds their commands and structures their JSON output. Binary payloads
-are never loaded into Python or LLM context.
+payloads remain external inputs. The `unpack` and `heightmap` commands build
+commands for external tools (e.g. Mikero's Tools); `wrp-placements` delegates
+OPRW parsing to the MIT-licensed `dayz-wrp-reader` project and writes only
+structured JSON. Binary payloads are never printed into LLM context.
 
 ## Commands
 
@@ -37,11 +38,30 @@ uv run python 01_extract/extract.py unpack \
 uv run python 01_extract/extract.py heightmap \
   --wrp raw_data/example.wrp --output staging/example \
   --extractor-cmd '<wrp-tool> {input} {output}' --dry-run
+
+# Dump object placements from an unpacked DayZ WRP (OPRW v32).
+# Clone https://github.com/DevilinJake/dayz-wrp-reader separately; it is MIT
+# licensed and is not vendored. The commands below run from tools/.
+uv run --with numpy python 01_extract/extract.py wrp-placements \
+  --wrp ../raw_data/chernarusplus.wrp \
+  --output ../raw_data/raw_chernogorsk_placements.json \
+  --reader-path /path/to/dayz-wrp-reader \
+  --bbox 5760.63 2219.69 6760.63 3219.69
+
+# Convert that raw dump with the measured Chernogorsk tile preset.
+uv run python 01_extract/extract.py placements \
+  --input ../raw_data/raw_chernogorsk_placements.json \
+  --output ../staging/chernogorsk_placements.json \
+  --tile chernogorsk_1km
 ```
 
 ## Flags
 
-- `--bbox minX minZ maxX maxZ` — spatial filter in DayZ meters (X east, Z north)
+- `--bbox minX minZ maxX maxZ` — spatial filter in DayZ meters (X east, Z north).
+  `wrp-placements` applies it while streaming the dump; `placements` applies it
+  during conversion. For a sandbox run, use the measured tile bbox in both steps.
+- `--reader-path PATH` — `wrp-placements` only: path to a `dayz-wrp-reader`
+  checkout. Without it, the reader must be importable on `PYTHONPATH`.
 - `--sandbox` — label the output tile `1km_sandbox`; requires `--bbox` or `--tile`
 - `--tile NAME` — use a named preset from `sandbox_tiles.json` (label and bbox)
 - `--tiles-file PATH` — override the bundled tile presets file
@@ -69,7 +89,7 @@ idempotent and resumable.
 ## Raw placements format
 
 The `placements` input is the structured JSON dump of a `.wrp` (produced by
-your external WRP extractor):
+`wrp-placements` or your external WRP extractor):
 
 ```json
 {
@@ -87,7 +107,9 @@ your external WRP extractor):
 ```
 
 - `position`: DayZ meters `[x_east, y_elevation, z_north]`
-- `orientation_dayz`: row-major 3x3 orientation matrix (defaults to identity)
+- `orientation_dayz`: row-major 3x3 rotation matrix (defaults to identity). The
+  dumper normalizes each WRP axis row and stores its length in `scale`; a
+  degenerate zero-axis record uses identity rotation and zero scale.
 
 The output manifest uses UE5 centimeters and a basis-remapped orientation
 matrix (`R_ue = M * R_dayz * M^T`); positions come from
