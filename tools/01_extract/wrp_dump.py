@@ -29,10 +29,10 @@ def load_wrp_class(reader_path: Optional[Path]):
         from dayz_wrp import Wrp
     except ImportError as error:
         raise ValueError(
-            "dayz-wrp-reader is required for WRP dumping. Clone "
+            "dayz-wrp-reader is required for WRP extraction. Clone "
             "https://github.com/DevilinJake/dayz-wrp-reader and pass "
-            "--reader-path, or install it on PYTHONPATH. Its numpy dependency "
-            "can be supplied with 'uv run --with numpy'."
+            "--reader-path, or install it on PYTHONPATH. numpy is a project "
+            "dependency; run from tools/ with 'uv run'."
         ) from error
     return Wrp
 

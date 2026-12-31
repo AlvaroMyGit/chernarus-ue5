@@ -2,9 +2,10 @@
 
 CLI wrappers for the offline extraction pipeline. Binary `.pbo` / `.wrp`
 payloads remain external inputs. The `unpack` and `heightmap` commands build
-commands for external tools (e.g. Mikero's Tools); `wrp-placements` delegates
-OPRW parsing to the MIT-licensed `dayz-wrp-reader` project and writes only
-structured JSON. Binary payloads are never printed into LLM context.
+commands for external tools (e.g. Mikero's Tools); `wrp-placements` and
+reader-based `heightmap` exports delegate OPRW parsing to the MIT-licensed
+`dayz-wrp-reader` project and write only structured data. Binary payloads are
+never printed into LLM context.
 
 ## Commands
 
@@ -34,15 +35,23 @@ uv run python 01_extract/extract.py unpack \
   --pbo raw_data/example.pbo --output raw_data/example \
   --extractor-cmd 'PboExtract {input} {output}' --dry-run
 
-# Export heightmap / splatmaps from a .wrp
+# Export heightmap / splatmaps from a .wrp via an external tool
 uv run python 01_extract/extract.py heightmap \
   --wrp raw_data/example.wrp --output staging/example \
   --extractor-cmd '<wrp-tool> {input} {output}' --dry-run
 
+# Reader-based Chernogorsk heightmap and index/splatmap export (OPRW v32).
+# The reader checkout is separate; numpy is a project dependency.
+uv run python 01_extract/extract.py heightmap \
+  --wrp ../raw_data/chernarusplus.wrp \
+  --output ../staging/chernogorsk_terrain \
+  --reader-path /path/to/dayz-wrp-reader \
+  --tile chernogorsk_1km
+
 # Dump object placements from an unpacked DayZ WRP (OPRW v32).
 # Clone https://github.com/DevilinJake/dayz-wrp-reader separately; it is MIT
 # licensed and is not vendored. The commands below run from tools/.
-uv run --with numpy python 01_extract/extract.py wrp-placements \
+uv run python 01_extract/extract.py wrp-placements \
   --wrp ../raw_data/chernarusplus.wrp \
   --output ../raw_data/raw_chernogorsk_placements.json \
   --reader-path /path/to/dayz-wrp-reader \
@@ -59,11 +68,15 @@ uv run python 01_extract/extract.py placements \
 
 - `--bbox minX minZ maxX maxZ` — spatial filter in DayZ meters (X east, Z north).
   `wrp-placements` applies it while streaming the dump; `placements` applies it
-  during conversion. For a sandbox run, use the measured tile bbox in both steps.
-- `--reader-path PATH` — `wrp-placements` only: path to a `dayz-wrp-reader`
-  checkout. Without it, the reader must be importable on `PYTHONPATH`.
+  during conversion; reader-based `heightmap` crops all overlapping grid cells.
+  For a sandbox run, use the measured tile bbox in each applicable step.
+- `--reader-path PATH` — path to a `dayz-wrp-reader` checkout for `wrp-placements`
+  or reader-based `heightmap`. Without it, the reader must be importable on
+  `PYTHONPATH`; reader-based terrain options in the CLI require the explicit flag.
 - `--sandbox` — label the output tile `1km_sandbox`; requires `--bbox` or `--tile`
+  (also supported by reader-based `heightmap`).
 - `--tile NAME` — use a named preset from `sandbox_tiles.json` (label and bbox)
+  for placements or reader-based terrain export.
 - `--tiles-file PATH` — override the bundled tile presets file
 - `--dry-run` — print the plan, write nothing
 - `--force` — ignore the hash/mtime cache
@@ -85,6 +98,23 @@ to derive a bbox for any other landmark; paste the printed `bbox` into
 Outputs are cached in `.extract_cache.json` next to the output: unchanged
 sources (mtime+size, falling back to SHA-256) are skipped so batch runs are
 idempotent and resumable.
+
+## Terrain and splatmap output
+
+Reader-based `heightmap` writes these files into the output directory:
+
+- `heightmap.npy` — float32 elevations in meters, south-up `[row=z/cell, col=x/cell]`.
+- `heightmap.png` — 16-bit, north-up grayscale. Decode with `heightmap.png_min_m`
+  and `heightmap.png_scale_m` from `terrain_manifest.json`.
+- `surface_index.*`, `material_index.*`, `geography.*`, and `sound_map.*` — NPY
+  source grids plus lossless 16-bit, north-up index/mask PNGs.
+- `terrain_manifest.json` — validated pydantic metadata, including requested and
+  actual crop bounds, grid shapes, source hash, material names, and orientation.
+
+The index maps describe WRP surface/material/geography data; they are not the
+satellite `.paa` textures themselves. Satellite texture extraction/conversion is
+a Phase 2 task. NPY grids remain south-up so their row/column indices match the
+WRP; PNGs are flipped north-up for image consumers.
 
 ## Raw placements format
 
