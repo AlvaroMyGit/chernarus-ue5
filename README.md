@@ -5,6 +5,7 @@ Automated data-engineering pipeline and Unreal Engine 5 (C++ / Python) source co
 > **Legal scope:** Personal / experimental R&D only. All proprietary Bohemia Interactive assets (`.pbo`, `.wrp`, `.p3d`, `.paa`, `.rvmat`, `.xml`) are external inputs kept in `raw_data/` (gitignored) and must never be committed, uploaded, or redistributed.
 
 See [AGENTS.md](AGENTS.md) for the full architecture, directory layout, coordinate specs, phased roadmap, and Mistral Vibe workflow guardrails.
+For multi-agent branch/PR handoffs, see [COLLABORATION.md](COLLABORATION.md) and the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
 
 ## Structure
 
