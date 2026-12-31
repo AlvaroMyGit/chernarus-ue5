@@ -6,11 +6,19 @@ asks for an explicit --bbox instead of guessing coordinates.
 """
 
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from common import load_json
 
 DEFAULT_TILES_PATH = Path(__file__).resolve().parent / "sandbox_tiles.json"
+
+
+def bbox_around(center_x: float, center_z: float, size: float = 1000.0) -> List[float]:
+    """Square bbox [minX, minZ, maxX, maxZ] (DayZ meters) centered on a landmark."""
+    if size <= 0:
+        raise ValueError("size must be positive")
+    half = size / 2.0
+    return [center_x - half, center_z - half, center_x + half, center_z + half]
 
 
 def load_tiles(path: Optional[Path] = None) -> dict:
