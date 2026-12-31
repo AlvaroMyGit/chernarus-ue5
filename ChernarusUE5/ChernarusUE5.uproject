@@ -1,0 +1,13 @@
+{
+  "FileVersion": 3,
+  "EngineAssociation": "5.4",
+  "Category": "",
+  "Description": "Chernarus UE5 - DayZ-inspired survival mechanics and Chernarus map rebuild",
+  "Modules": [
+    {
+      "Name": "ChernarusUE5",
+      "Type": "Runtime",
+      "LoadingPhase": "Default"
+    }
+  ]
+}

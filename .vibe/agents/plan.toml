@@ -1,0 +1,6 @@
+# Planning subagent: route architecture, matrix math, and complex C++
+# replication tasks (GAS / FFastArraySerializer) here before editing
+# multi-module C++ headers. See AGENTS.md section 6.
+agent_type = "subagent"
+description = "Architecture, coordinate math, and complex C++ replication planning"
+approval_policy = "ask"

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/placements.schema.json",
+  "title": "Placements manifest",
+  "description": "Structured object placements dumped from a DayZ .wrp file, in UE5 coordinates.",
+  "type": "object",
+  "required": ["tile", "objects"],
+  "properties": {
+    "tile": {
+      "type": "string",
+      "description": "Sandbox tile identifier, e.g. elektrozavodsk_1km"
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "position", "rotation"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "DayZ class or model name of the object"
+          },
+          "position": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "UE5 position in centimeters [X, Y, Z]"
+          },
+          "rotation": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "UE5 rotator in degrees [Pitch, Yaw, Roll]"
+          },
+          "scale": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        }
+      }
+    }
+  }
+}

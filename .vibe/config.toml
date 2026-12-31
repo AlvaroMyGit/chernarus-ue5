@@ -1,0 +1,4 @@
+# Project-level Mistral Vibe settings for Chernarus UE5.
+# Guardrail rules are defined in AGENTS.md section 6.
+
+default_approval_policy = "ask"

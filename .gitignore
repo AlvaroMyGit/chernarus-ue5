@@ -1,0 +1,26 @@
+# Raw and staged data (proprietary Bohemia assets — never commit)
+raw_data/*
+!raw_data/.gitkeep
+staging/*
+!staging/.gitkeep
+
+# Unreal Engine
+ChernarusUE5/Intermediate/
+ChernarusUE5/DerivedDataCache/
+ChernarusUE5/Saved/
+ChernarusUE5/Binaries/
+ChernarusUE5/.vs/
+ChernarusUE5/*.sln
+ChernarusUE5/*.VC.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

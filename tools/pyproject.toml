@@ -1,0 +1,16 @@
+[project]
+name = "chernarus-tools"
+version = "0.1.0"
+description = "Offline extraction and conversion pipeline for Chernarus UE5"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
