@@ -60,7 +60,7 @@ Rules for the contracts:
 
 Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 
-### Track A: Mistral (serial, one branch at a time)
+### Track A: Mistral (one active branch by default; one exception)
 
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
@@ -68,8 +68,16 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent) | todo |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the Claude spike defines the route: headless Blender batch, `.paa` to PNG, rvmat to `materials.json` | blocked on B3 |
 
-Order is A1 then A2. A1 is smaller and unblocks M1. A2 can start earlier if
-A1 stalls, since the two touch different files.
+Order is A1 then A2. A1 is smaller and unblocks M1.
+
+**Exception:** A2 may run in parallel with A1 only when A1 is stalled (waiting
+on review or blocked on a decision) and the human approver says so. The two
+must have disjoint file scopes: A1 touches `tools/01_extract/**` and the
+placements schema; A2 touches `tools/04_cle_parser/**`, `loot_*` schemas and
+its own tests. Neither edits `pyproject.toml` or `uv.lock` while the other
+branch is open, and A2's one `config.py` helper is requested from Claude, not
+written by Mistral. Both branches start from the same `main` SHA. If A1's
+review forces changes outside its scope, stop A2 and serialize.
 
 ### Track B: Claude
 
