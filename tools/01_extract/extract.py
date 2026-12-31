@@ -18,7 +18,18 @@ from pathlib import Path
 
 from external import HEIGHTMAP_CANDIDATES, UNPACK_CANDIDATES, run_external
 from pipeline import run_placements
-from tiles import load_tiles
+from tiles import bbox_around, load_tiles
+
+
+def cmd_tile_bbox(args: argparse.Namespace) -> dict:
+    bbox = bbox_around(args.center[0], args.center[1], args.size)
+    return {
+        "command": "tile-bbox",
+        "center": args.center,
+        "size": args.size,
+        "bbox": bbox,
+        "preset_entry": {"bbox": bbox},
+    }
 
 
 def cmd_placements(args: argparse.Namespace) -> dict:
@@ -118,6 +129,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(heightmap)
     heightmap.set_defaults(func=cmd_heightmap)
+
+    tile_bbox = subparsers.add_parser(
+        "tile-bbox", help="compute a square sandbox bbox around a landmark center"
+    )
+    tile_bbox.add_argument(
+        "--center",
+        required=True,
+        type=float,
+        nargs=2,
+        metavar=("X", "Z"),
+        help="landmark center in DayZ meters (X east, Z north)",
+    )
+    tile_bbox.add_argument(
+        "--size", type=float, default=1000.0, help="bbox edge length in meters (default 1000)"
+    )
+    tile_bbox.set_defaults(func=cmd_tile_bbox)
 
     return parser
 

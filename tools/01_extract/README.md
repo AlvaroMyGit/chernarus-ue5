@@ -22,6 +22,9 @@ uv run python 01_extract/extract.py placements \
   --output staging/placements.json \
   --tile elektrozavodsk_1km
 
+# Compute a 1km x 1km bbox around a measured landmark center
+uv run python 01_extract/extract.py tile-bbox --center 6260.63 2719.69
+
 # Preview without writing anything
 uv run python 01_extract/extract.py placements --input raw.json --output out.json --dry-run
 
@@ -52,6 +55,12 @@ uv run python 01_extract/extract.py heightmap \
 requires an explicit `--bbox` rather than guessing coordinates. An explicit
 `--bbox` always overrides the preset's stored bbox. Measure and fill in presets
 before full-map runs (see "Before full-map runs" below).
+
+Both bundled presets are measured: `chernogorsk_1km` is centered on the
+Cherno firehouse (DayZ X 6260.63, Z 2719.69) and `elektrozavodsk_1km` on the
+Elektro firehouse (DayZ X 10266.56, Z 2175.00). Use `tile-bbox --center X Z`
+to derive a bbox for any other landmark; paste the printed `bbox` into
+`sandbox_tiles.json`.
 
 Outputs are cached in `.extract_cache.json` next to the output: unchanged
 sources (mtime+size, falling back to SHA-256) are skipped so batch runs are

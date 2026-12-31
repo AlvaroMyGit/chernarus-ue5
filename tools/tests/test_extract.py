@@ -242,3 +242,86 @@ def test_cli_tile_workflow(raw_input, tmp_path, tiles_file, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["tile"] == "test_tile"
     assert report["objects_out"] == 1
+
+
+FIREHOUSE_CENTER = [6260.63, 2719.69]
+
+
+def test_bbox_around_center():
+    from tiles import bbox_around
+
+    bbox = bbox_around(6260.63, 2719.69)
+    assert bbox == pytest.approx([5760.63, 2219.69, 6760.63, 3219.69])
+    assert bbox[2] - bbox[0] == pytest.approx(1000.0)
+    assert bbox[3] - bbox[1] == pytest.approx(1000.0)
+    assert bbox[0] < FIREHOUSE_CENTER[0] < bbox[2]
+    assert bbox[1] < FIREHOUSE_CENTER[1] < bbox[3]
+
+
+def test_bbox_around_rejects_non_positive_size():
+    from tiles import bbox_around
+
+    with pytest.raises(ValueError, match="size must be positive"):
+        bbox_around(0.0, 0.0, size=0.0)
+
+
+def test_cli_tile_bbox(capsys):
+    import extract
+
+    exit_code = extract.main(["tile-bbox", "--center", "6260.63", "2719.69"])
+    assert exit_code == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["bbox"] == pytest.approx([5760.63, 2219.69, 6760.63, 3219.69])
+    assert report["preset_entry"]["bbox"] == report["bbox"]
+
+
+def test_bundled_chernogorsk_preset_filters_around_firehouse(tmp_path):
+    from tiles import load_tiles
+
+    raw = {
+        "tile": "raw_chernogorsk",
+        "objects": [
+            {
+                "id": "firehouse",
+                "type": "land_fire_station",
+                "position": [6260.63, 5.0, 2719.69],
+            },
+            {"id": "far_away", "type": "land_iotower", "position": [100.0, 0.0, 100.0]},
+        ],
+    }
+    input_path = tmp_path / "raw.json"
+    input_path.write_text(json.dumps(raw), encoding="utf-8")
+    output = tmp_path / "placements.json"
+    report = run_placements(input_path, output, tile_name="chernogorsk_1km", tiles=load_tiles())
+    assert report["tile"] == "chernogorsk_1km"
+    assert report["objects_out"] == 1
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert [obj["id"] for obj in data["objects"]] == ["firehouse"]
+    assert data["objects"][0]["position"] == pytest.approx([271969.0, 626063.0, 500.0])
+
+
+def test_bundled_elektrozavodsk_preset_filters_around_firehouse(tmp_path):
+    from tiles import load_tiles
+
+    raw = {
+        "tile": "raw_elektrozavodsk",
+        "objects": [
+            {
+                "id": "elektro_firehouse",
+                "type": "land_fire_station",
+                "position": [10266.56, 5.0, 2175.0],
+            },
+            {"id": "far_away", "type": "land_iotower", "position": [100.0, 0.0, 100.0]},
+        ],
+    }
+    input_path = tmp_path / "raw.json"
+    input_path.write_text(json.dumps(raw), encoding="utf-8")
+    output = tmp_path / "placements.json"
+    report = run_placements(
+        input_path, output, tile_name="elektrozavodsk_1km", tiles=load_tiles()
+    )
+    assert report["tile"] == "elektrozavodsk_1km"
+    assert report["objects_out"] == 1
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert [obj["id"] for obj in data["objects"]] == ["elektro_firehouse"]
+    assert data["objects"][0]["position"] == pytest.approx([217500.0, 1026656.0, 500.0])
