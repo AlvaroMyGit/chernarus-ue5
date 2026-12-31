@@ -7,7 +7,7 @@ Subcommands:
   placements  Raw .wrp placements JSON -> schema-validated UE5 manifest,
               with --bbox spatial filtering and --sandbox labeling.
   unpack      Unpack a .pbo archive via an external extractor.
-  heightmap   Export heightmap and splatmaps from a .wrp via an external tool.
+  heightmap   Export heightmap and splatmaps via an external tool or reader.
 
 All subcommands support --dry-run; batch runs are cached by source
 hash/mtime and can be forced with --force. See README.md in this directory.
@@ -22,6 +22,7 @@ from external import HEIGHTMAP_CANDIDATES, UNPACK_CANDIDATES, run_external
 from pipeline import run_placements
 from tiles import bbox_around, load_tiles
 from wrp_dump import run_wrp_dump
+from wrp_terrain import run_wrp_terrain
 
 
 def cmd_tile_bbox(args: argparse.Namespace) -> dict:
@@ -74,6 +75,29 @@ def cmd_unpack(args: argparse.Namespace) -> dict:
 
 
 def cmd_heightmap(args: argparse.Namespace) -> dict:
+    reader_options = (
+        args.bbox is not None
+        or args.tile is not None
+        or args.sandbox
+        or args.tiles_file is not None
+    )
+    if args.reader_path is not None or reader_options:
+        if args.extractor_cmd:
+            raise ValueError("--extractor-cmd cannot be combined with reader/tile options")
+        if args.reader_path is None:
+            raise ValueError("reader-based terrain options require --reader-path")
+        tiles = load_tiles(args.tiles_file) if args.tile or args.tiles_file else None
+        return run_wrp_terrain(
+            source=args.wrp,
+            output=args.output,
+            reader_path=args.reader_path,
+            bbox=args.bbox,
+            tile_name=args.tile,
+            sandbox=args.sandbox,
+            tiles=tiles,
+            dry_run=args.dry_run,
+            force=args.force,
+        )
     report = run_external(
         source=args.wrp,
         output=args.output,
@@ -160,6 +184,25 @@ def build_parser() -> argparse.ArgumentParser:
     heightmap.add_argument(
         "--extractor-cmd",
         help="command template with {input} and {output} placeholders",
+    )
+    heightmap.add_argument(
+        "--reader-path",
+        type=Path,
+        help="use dayz-wrp-reader for terrain export instead of an external executable",
+    )
+    heightmap.add_argument(
+        "--bbox",
+        type=float,
+        nargs=4,
+        metavar=("MINX", "MINZ", "MAXX", "MAXZ"),
+        help="crop terrain grids to a DayZ-meter bbox (X east, Z north)",
+    )
+    heightmap.add_argument(
+        "--sandbox", action="store_true", help="label reader-based terrain output 1km_sandbox"
+    )
+    heightmap.add_argument("--tile", help="named sandbox tile preset for reader-based terrain export")
+    heightmap.add_argument(
+        "--tiles-file", type=Path, help="override tile presets JSON for reader-based terrain export"
     )
     add_common_flags(heightmap)
     heightmap.set_defaults(func=cmd_heightmap)
