@@ -64,7 +64,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
-| A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests. Brief: `docs/briefs/A1-placements-hardening.md` | brief |
+| A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests. Brief: `docs/briefs/A1-placements-hardening.md`. Merged (PR 12) | done |
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent) | todo |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`; brief still to write | todo |
 
@@ -84,10 +84,10 @@ review forces changes outside its scope, stop A2 and serialize.
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
 | B0 | UE module bring-up | `claude/ue-module-bringup` | plugins in `.uproject`, clean editor build | done (PR 8) |
-| B1 | Mesh-axis contract | `claude/mesh-axis-contract` | `docs/contracts/mesh_axes.md`: p3d to FBX axis and scale settings that match `transform.py`. Measured on one asset, in-editor placed check still to do in B2 | review |
-| B2 | Landscape import and landmark check | `claude/landscape-import` | `Content/Python/import_landscape.py`, spawn markers at the Cherno firehouse, verify position, height and north/east in the editor | todo |
-| B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | review |
-| B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | blocked on A1, B2 |
+| B1 | Mesh-axis contract | `claude/mesh-axis-contract` | `docs/contracts/mesh_axes.md`: p3d to FBX axis and scale settings that match `transform.py`. Measured on one asset, confirmed with a placed firestation in B2 | done |
+| B2 | Landscape import and landmark check | `claude/landscape-import` | `ChernarusUE5Editor` module (`UChernarusLandscapeLibrary`), `Content/Python/import_landscape.py` (exact readback of all 64,009 vertices, collision cross-check), `Content/Python/verify_landmark.py` (firestation placed, bounds match to 0.00 cm), matrix convention pinned in `docs/contracts/mesh_axes.md` | review |
+| B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | done |
+| B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | todo (A1 done, B2 in review) |
 | B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable rows, proximity materialization | blocked on A2 |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |

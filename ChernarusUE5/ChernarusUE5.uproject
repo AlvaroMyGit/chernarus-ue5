@@ -8,6 +8,11 @@
       "Name": "ChernarusUE5",
       "Type": "Runtime",
       "LoadingPhase": "Default"
+    },
+    {
+      "Name": "ChernarusUE5Editor",
+      "Type": "Editor",
+      "LoadingPhase": "Default"
     }
   ],
   "Plugins": [
