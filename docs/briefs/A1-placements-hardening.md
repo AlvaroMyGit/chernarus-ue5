@@ -32,14 +32,19 @@ file. `placements --shard-dir` writes one file per 480 m square instead:
   index and listed under `out_of_world`. They are never clamped or dropped.
 - Shards and index use schema version 2 and are validated before writing
   (`placements.schema.json`, `shards_index.schema.json`).
-- The input is streamed and one shard is validated at a time. A folder the tool
-  did not create is refused.
+- The input is streamed and one shard is validated at a time, because memory is
+  limited (about 6 GB free on the PC it was written for).
+- Unchanged inputs are skipped unless `--force` is given. A folder the tool did
+  not create is refused, but `--dry-run` does not check that yet.
 
 The single-file `--output` still works, for sandbox runs.
 
-**Counts.** The reports include `mirrored_objects`, `degenerate_objects`,
-`non_uniform_scale_objects` and `out_of_world_objects`. `wrp-placements
---stats-only` collects them for the whole map without writing a dump.
+**Counts.** `wrp-placements` reports `mirrored_objects`, `degenerate_objects`,
+`non_uniform_scale_objects` and `out_of_world_objects`. With `--stats-only` it
+counts the whole map without writing a dump. `placements` reports only
+`non_uniform_scale_objects`, and with `--shard-dir` also
+`out_of_world_objects`. Scale counts as non-uniform when its largest and
+smallest component differ by more than 0.001.
 
 ## Measured on the real map
 
@@ -47,7 +52,7 @@ The single-file `--output` still works, for sandbox runs.
 |---|---|---|
 | objects | 23,126 | 2,971,218 |
 | mirrored | 0 | 0 |
-| degenerate (zero scale) | not recorded | 28 |
+| degenerate (zero scale) | 0 | 28 |
 | non-uniform scale | 0 | 0 |
 | outside the world | 0 | 0 |
 | shards / largest shard | 9 / 6,208 objects | not run |

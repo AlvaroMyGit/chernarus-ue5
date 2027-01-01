@@ -12,57 +12,57 @@ never printed into LLM context.
 Run everything from `tools/`, with `uv`. The data folders are one level up, so
 their paths start with `../`:
 
+You need two things besides this repository:
+
+- `chernarusplus.wrp`, the map file, unpacked from your own DayZ installation
+  into `raw_data/`;
+- a checkout of [dayz-wrp-reader](https://github.com/DevilinJake/dayz-wrp-reader)
+  (MIT), which reads that file. It is not part of this repository. Replace
+  `/path/to/dayz-wrp-reader` below with its folder.
+
+The commands are written for bash. `cmd.exe` does not understand the single
+quotes or the `\` at the line ends.
+
 ```bash
-# Convert raw placements JSON -> validated UE5 manifest (DayZ m -> UE5 cm)
-uv run python 01_extract/extract.py placements \
-  --input ../raw_data/raw_placements.json \
-  --output ../staging/placements.json \
-  --bbox 0 0 1000 1000 --sandbox
-
-# Use a named sandbox tile preset instead of a manual bbox
-uv run python 01_extract/extract.py placements \
-  --input ../raw_data/raw_placements.json \
-  --output ../staging/placements.json \
-  --tile elektrozavodsk_1km
-
-# Compute a 1km x 1km bbox around a measured landmark center
-uv run python 01_extract/extract.py tile-bbox --center 6260.63 2719.69
-
-# Preview without writing anything
-uv run python 01_extract/extract.py placements --input raw.json --output out.json --dry-run
-
-# Unpack a .pbo archive (external extractor, auto-discovered or explicit)
-uv run python 01_extract/extract.py unpack \
-  --pbo ../raw_data/example.pbo --output ../raw_data/example \
-  --extractor-cmd 'PboExtract {input} {output}' --dry-run
-
-# Export heightmap / splatmaps from a .wrp via an external tool
-uv run python 01_extract/extract.py heightmap \
-  --wrp ../raw_data/example.wrp --output ../staging/example \
-  --extractor-cmd '<wrp-tool> {input} {output}' --dry-run
-
-# Reader-based Chernogorsk heightmap and index/splatmap export (OPRW v32).
-# The reader checkout is separate; numpy is a project dependency.
-uv run python 01_extract/extract.py heightmap \
-  --wrp ../raw_data/chernarusplus.wrp \
-  --output ../staging/chernogorsk_terrain \
-  --reader-path /path/to/dayz-wrp-reader \
-  --tile chernogorsk_1km
-
-# Dump object placements from an unpacked DayZ WRP (OPRW v32).
-# Clone https://github.com/DevilinJake/dayz-wrp-reader separately; it is MIT
-# licensed and is not vendored. The commands below run from tools/.
+# 1. Dump the object placements of the Cherno tile from the map file (OPRW v32)
 uv run python 01_extract/extract.py wrp-placements \
   --wrp ../raw_data/chernarusplus.wrp \
   --output ../raw_data/raw_chernogorsk_placements.json \
   --reader-path /path/to/dayz-wrp-reader \
   --bbox 5760.63 2219.69 6760.63 3219.69
 
-# Convert that raw dump with the measured Chernogorsk tile preset.
+# 2. Convert that dump to a validated UE5 manifest (DayZ m -> UE5 cm).
+#    Add --dry-run to any command to preview it without writing.
 uv run python 01_extract/extract.py placements \
   --input ../raw_data/raw_chernogorsk_placements.json \
   --output ../staging/chernogorsk_placements.json \
   --tile chernogorsk_1km
+
+# 3. Export the heightmap and index maps of the same tile
+uv run python 01_extract/extract.py heightmap \
+  --wrp ../raw_data/chernarusplus.wrp \
+  --output ../staging/chernogorsk_terrain \
+  --reader-path /path/to/dayz-wrp-reader \
+  --tile chernogorsk_1km
+
+# A manual area instead of a named tile
+uv run python 01_extract/extract.py placements \
+  --input ../raw_data/raw_chernogorsk_placements.json \
+  --output ../staging/placements.json \
+  --bbox 6000 2500 6500 3000 --sandbox
+
+# Compute a 1 km x 1 km bbox around a measured landmark
+uv run python 01_extract/extract.py tile-bbox --center 6260.63 2719.69
+
+# Unpack a .pbo archive with an external tool
+uv run python 01_extract/extract.py unpack \
+  --pbo ../raw_data/example.pbo --output ../raw_data/example \
+  --extractor-cmd 'PboExtract {input} {output}' --dry-run
+
+# Export a heightmap with an external tool instead of the reader
+uv run python 01_extract/extract.py heightmap \
+  --wrp ../raw_data/example.wrp --output ../staging/example \
+  --extractor-cmd '<wrp-tool> {input} {output}' --dry-run
 ```
 
 External tools are started through `--extractor-cmd`, a command template with
@@ -77,7 +77,8 @@ uv run python 01_extract/extract.py unpack \
 ```
 
 Use forward slashes and inner quotes as shown: backslashes in an unquoted path
-are lost.
+are lost. For now, a dry run with an external tool does not show the full
+command it would run.
 
 ## Flags
 

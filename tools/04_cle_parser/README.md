@@ -8,7 +8,8 @@ Exact rules and output fields: [`docs/briefs/A2-cle-parsers.md`](../../docs/brie
 
 ## Input
 
-Put these five files in `raw_data/cle/chernarusplus/`, keeping the `db` folder:
+These five files come with the Chernarus mission of your own DayZ Server
+installation. Put them in `raw_data/cle/chernarusplus/`, keeping the `db` folder:
 
 ```
 db/types.xml
@@ -30,7 +31,8 @@ uv run python 04_cle_parser/cle_cli.py parse --tile chernogorsk_1km --dry-run
 uv run python 04_cle_parser/cle_cli.py parse --tile chernogorsk_1km
 
 # Check that the loot positions sit on real objects, and learn which model
-# each loot group belongs to. Needs the raw dump from 01_extract.
+# each loot group belongs to. Needs the raw dump from 01_extract, for the same
+# area as the parse command.
 uv run python 04_cle_parser/cle_cli.py verify-instances \
   --instances ../staging/cle/loot_instances.json \
   --placements ../raw_data/raw_chernogorsk_placements.json \
@@ -42,6 +44,12 @@ repository root. Paths you type are relative to the folder you are in.
 
 `--tile` and `--bbox minX minZ maxX maxZ` limit the loot positions only. Types
 and groups are always complete. Without either, the whole map is written.
+`--sandbox` labels the output `1km_sandbox`, and `--tiles-file` uses another tile
+list.
+
+The raw dump is step 1 in [`01_extract`](../01_extract/README.md). It must cover
+the same area as `parse`: loot for the whole map checked against the Cherno dump
+fails, because most objects are missing.
 
 ## Output
 
@@ -59,10 +67,12 @@ as `0`.
 
 ## Good to know
 
-- Unchanged inputs are skipped. `--force` runs anyway.
+- `parse` skips unchanged inputs; `--force` runs anyway. `verify-instances` has
+  no cache.
 - `parse` refuses a folder it did not create. In its own folder it replaces only
   its own files.
 - `verify-instances` never overwrites an input, or a file that is not a model
   map.
-- Exit codes: `0` fine, `1` too few positions matched (`--min-match`, 95 percent
-  by default), `2` bad input. Errors name the file and the record.
+- Exit codes: `0` fine; `1` `verify-instances` matched too few positions, or had
+  none to check; `2` bad input. Errors name the file and the record.
+- `--min-match` is a fraction from `0` to `1`. The default is `0.95`.

@@ -103,7 +103,8 @@ Repository (slice C2):
 
 - [ ] CI check that fails when a game file is committed (`.pbo`, `.wrp`, `.p3d`,
       `.paa`, `.rvmat`, game `.xml`). `.gitignore` covers the known folders and
-      file types, but not game `.xml` in other places, and `git add -f` skips it.
+      file types, but not game `.xml`, or converted `.png` and `.json` files, in
+      other places, and `git add -f` skips it.
 - [ ] The same check as a local pre-push hook. The repository is public, so CI
       alone reports the problem after the file is already out. A hook does
       nothing until it is enabled, so document the command and run it on both
@@ -120,6 +121,10 @@ Pipeline (Mistral, small fixes in `tools/01_extract/`):
       show the command they would run: the report's `command` field is
       overwritten with the subcommand name.
 - [ ] `--extractor-cmd` drops the backslashes of an unquoted Windows path.
+- [ ] `placements --shard-dir --dry-run` accepts a folder that the real run
+      refuses. It should refuse it too.
+- [ ] The docstring of `landscape.py` still calls the grid-node position an
+      assumption; it has been checked (`tools/01_extract/README.md`).
 
 GitHub settings (human):
 

@@ -17,11 +17,12 @@ the ignored `staging/spike_p3d/`.
 | Turn the mesh | bake -90 degrees about Blender Z, see [`mesh_axes.md`](../contracts/mesh_axes.md) | needed, the FBX axis options have no effect |
 | FBX into UE 5.4 | `AssetImportTask` | 2 sections, 333 triangles, bounds match the axis rule exactly |
 | `.paa` to PNG | `DayZ Tools\Bin\ImageToPAA\ImageToPAA.exe <src.paa> <dst.png>` | 1024x1024 RGBA |
-| `.rvmat` to text | `DayZ Tools\Bin\CfgConvert\CfgConvert.exe -txt -dst <dst> <src>` | plain text with `Stage1..N` texture paths |
+| `.rvmat` to text | `DayZ Tools\Bin\CfgConvert\CfgConvert.exe -txt -dst <dst> <src>` | the source is rapified (`raP`, a binary form); the result is plain text with `Stage1..N` texture paths |
 
 ## About the files
 
-- All 301 models in that archive are `ODOL` version 56, the compiled form.
+- All 301 models in that archive are `ODOL` version 56, the compiled form. The
+  first 4 bytes say `ODOL`, the next 4 hold the version (little-endian).
   Blender cannot read it by itself, and neither can Object Builder 2.3.0 from
   DayZ Tools, which shows only a bounding box. The Blender add-on can.
 - Materials use the `Super` shader with texture stages: `_nohq` normal, `_mc`
@@ -33,7 +34,7 @@ the ignored `staging/spike_p3d/`.
 ## The Blender add-on
 
 [SXDIST/DayZObjectBuilder](https://github.com/SXDIST/DayZObjectBuilder) v5.1.2,
-GPL-3.0, needs Blender 4.4 or newer. File `DZObjectBuilder-v5.1.2.zip`, SHA-256
+GPL-3.0, needs Blender 4.4 or newer and reads versions 53 to 56. File `DZObjectBuilder-v5.1.2.zip`, SHA-256
 `97a902f62717713f21a2f25e157471f70ca0704377b243ee7805bfbb2b5eef1d`.
 
 - The source was reviewed: no network modules, one `subprocess` call that runs
@@ -76,5 +77,6 @@ engineered, and `jmhobbs/p3d-tools` reads only old versions.
 - How the `.rvmat` stages (`_co`, `_nohq`, `_smdi`, `_mc`, `_as`) map to UE
   materials.
 - What to do with proxies.
-- Whether the add-on's `tools/debinarize_mod.py`, which converts a whole mod, is
-  better than importing model by model.
+- Whether the add-on's `tools/debinarize_mod.py`, which converts a whole mod to
+  the editable MLOD form and rebuilds `model.cfg`, is better than importing model
+  by model.

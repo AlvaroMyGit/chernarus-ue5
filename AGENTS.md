@@ -50,7 +50,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 ### Python Pipeline (`tools/` & `ChernarusUE5/Content/Python/`)
 
 * **Python Version:** 3.11+ for standalone tools (use `uv` for fast virtual environments and dependency management); match UE5’s embedded Python interpreter (3.11 in UE 5.4+) for Editor scripts.
-* **Idempotency & Resumability:** Processing thousands of `.p3d` models and `.paa` textures takes hours. Every batch script must support `--dry-run`, `--tile NAME` or `--bbox minX minZ maxX maxZ` (for $1\text{ km} \times 1\text{ km}$ sandbox filtering), caching by hash, and multiprocessing where safe.
+* **Idempotency & Resumability:** Processing thousands of `.p3d` models and `.paa` textures takes hours. Every batch script must support `--dry-run`, `--tile NAME` or `--bbox minX minZ maxX maxZ` (for $1\text{ km} \times 1\text{ km}$ sandbox filtering), caching that falls back to a content hash, and multiprocessing where safe.
 * **Strict Schema Validation:** Every file the pipeline hands to UE5 (placement shards, landscape manifest, loot JSON, later `materials.json`) must be validated via `pydantic` or JSON Schema first.
 
 ### Unreal Engine 5 C++ (`Source/`)
@@ -78,7 +78,7 @@ This is the long-term design. `docs/WORKPLAN.md` has the current status and who 
 
 ### Phase 1: Raw Extraction & $1\text{ km}^2$ Sandbox Setup (built)
 
-`tools/01_extract/` dumps `.wrp` object placements to validated JSON, splits them into 480 m shards, and exports the heightmap and surface index maps. `--tile` and `--bbox` limit a run to a sandbox slice. Still missing: the satellite textures, which are `.paa` files and belong to Phase 2.
+`tools/01_extract/` dumps `.wrp` object placements to validated JSON, splits them into 480 m shards, and exports the heightmap and the index maps (surface, material, geography, sound). `--tile` and `--bbox` limit a run to a sandbox slice. Still missing: the satellite textures, which are `.paa` files and belong to Phase 2.
 
 ### Phase 2: Headless Asset & PBR Material Pipeline (route proven, slice A3)
 
@@ -131,5 +131,5 @@ These rules apply to every agent:
    * Any C++ gameplay feature (Inventory, Movement, GAS, Loot pickup) must account for Dedicated Server replication and be verifiable under `Net PktLag=100` without item duplication or rubber-banding.
 5. **Build & Test Commands:**
    * Python tests & schema validation: `cd tools && uv run pytest`
-   * Headless Blender conversion test (the script arrives with slice A3): `blender --background --python tools/02_blender_convert/convert_batch.py -- --sandbox`
+   * Headless Blender conversion test (the script arrives with slice A3): `blender --background --python tools/02_blender_convert/convert_batch.py -- --tile chernogorsk_1km`
    * UE5 C++ compilation: Use UnrealBuildTool (`ChernarusUE5Editor Win64 Development`) and ensure zero warnings on new modules before generating Editor Python bindings.

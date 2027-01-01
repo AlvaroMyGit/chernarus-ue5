@@ -6,18 +6,23 @@
 **/staging/*
 !/staging/.gitkeep
 
-# Game files and files converted from them, wherever they end up
-*.pbo
-*.wrp
-*.p3d
-*.paa
-*.rvmat
-*.fbx
-*.r16
-*.npy
+# Game files and files converted from them, wherever they end up. Git compares
+# letter case on Linux, so each pattern accepts both (model.p3d and MODEL.P3D).
+# Not covered: game .xml, and .png or .json files converted from game files.
+# Keep those in raw_data/ and staging/.
+*.[pP][bB][oO]
+*.[wW][rR][pP]
+*.[pP]3[dD]
+*.[pP][aA][aA]
+*.[rR][vV][mM][aA][tT]
+*.[fF][bB][xX]
+*.[rR]16
+*.[nN][pP][yY]
 
-# Unreal assets built from game data: imported meshes, loot tables and maps
-ChernarusUE5/Content/B2/
+# Unreal assets and maps, in every folder, because most are built from game
+# data. For an asset of our own that should be shared, add a "!path" exception.
+*.[uU][aA][sS][sS][eE][tT]
+*.[uU][mM][aA][pP]
 ChernarusUE5/Content/DataTables/*
 !ChernarusUE5/Content/DataTables/.gitkeep
 ChernarusUE5/Content/Maps/*

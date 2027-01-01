@@ -8,7 +8,7 @@ Tools that read map, terrain and loot data from **your own copy of DayZ**, and U
 
 | Part | State |
 |---|---|
-| Object placements from the map file (`.wrp`) to UE5 coordinates | works, including the full map |
+| Object placements from the map file (`.wrp`) to UE5 coordinates | works on sandbox tiles; on the full map only the counts have been run |
 | Terrain export and UE5 Landscape import | works for a sandbox tile, checked in UE 5.4 |
 | Loot economy files to validated JSON | works |
 | Models and textures | route proven on one model, batch converter not built yet |
@@ -39,7 +39,7 @@ uv run pytest
 
 Then follow the README of the tool you want to run. Try every command on one 1 km x 1 km tile, and with `--dry-run`, before a full-map run.
 
-To build the Unreal project, generate the project files and compile the `ChernarusUE5Editor` target (`Win64 Development`).
+To build the Unreal project, generate the project files and compile the `ChernarusUE5Editor` target (`Win64 Development`) with UE 5.4. `ChernarusUE5/Content/Python/import_landscape.py` then imports the terrain; its first lines explain how to run it.
 
 ## Working on this project
 
