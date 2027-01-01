@@ -103,7 +103,7 @@
         "types", "groups", "containers", "points", "proxies", "instances_in", "instances_out",
         "types_min_above_nominal", "containers_without_points", "case_corrected_instances",
         "instances_without_group", "unused_groups", "heading_mismatches",
-        "repeated_container_categories", "undefined_limits", "proxy_types_not_in_types"
+        "repeated_container_categories", "defaults", "undefined_limits", "proxy_types_not_in_types"
       ],
       "properties": {
         "types": {"type": "integer", "minimum": 0},
@@ -120,6 +120,7 @@
         "unused_groups": {"type": "integer", "minimum": 0},
         "heading_mismatches": {"type": "integer", "minimum": 0},
         "repeated_container_categories": {"type": "integer", "minimum": 0},
+        "defaults": {"type": "integer", "minimum": 0},
         "undefined_limits": {"type": "array", "items": {"type": "string"}},
         "proxy_types_not_in_types": {"type": "array", "items": {"type": "string"}}
       }

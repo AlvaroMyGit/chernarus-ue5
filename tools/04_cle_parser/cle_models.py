@@ -33,13 +33,13 @@ class CLEModel(BaseModel):
 
 class LootTypeRow(CLEModel):
     Name: str
-    Nominal: int
-    Min: int
-    Lifetime: int
-    Restock: int
-    QuantMin: int
-    QuantMax: int
-    Cost: int
+    Nominal: int = Field(ge=0)
+    Min: int = Field(ge=0)
+    Lifetime: int = Field(ge=0)
+    Restock: int = Field(ge=0)
+    QuantMin: int = Field(ge=-1)
+    QuantMax: int = Field(ge=-1)
+    Cost: int = Field(ge=0)
     bCountInCargo: bool
     bCountInHoarder: bool
     bCountInMap: bool
@@ -54,8 +54,8 @@ class LootTypeRow(CLEModel):
 
 class LootPoint(CLEModel):
     Position: List[FiniteFloat] = Field(min_length=3, max_length=3)
-    Range: FiniteFloat
-    Height: FiniteFloat
+    Range: FiniteFloat = Field(ge=0)
+    Height: FiniteFloat = Field(ge=0)
     # Point flags are a non-negative integer bitmask; absence is null.
     Flags: Optional[int] = Field(ge=0)
 
@@ -72,7 +72,7 @@ class LootProxy(CLEModel):
     Type: str
     Position: List[FiniteFloat] = Field(min_length=3, max_length=3)
     Rpy: List[FiniteFloat] = Field(min_length=3, max_length=3)
-    DeChance: Optional[FiniteFloat]
+    DeChance: Optional[FiniteFloat] = Field(ge=0)
 
 
 class LootGroupRow(CLEModel):
@@ -80,7 +80,7 @@ class LootGroupRow(CLEModel):
     LootMax: Optional[int] = Field(ge=0)
     Usages: List[str]
     Containers: List[LootContainer]
-    DispatchDeChance: Optional[FiniteFloat]
+    DispatchDeChance: Optional[FiniteFloat] = Field(ge=0)
     Proxies: List[LootProxy]
 
 
@@ -148,6 +148,7 @@ class CLEStatistics(CLEModel):
     unused_groups: int = Field(ge=0)
     heading_mismatches: int = Field(ge=0)
     repeated_container_categories: int = Field(ge=0)
+    defaults: int = Field(ge=0)
     undefined_limits: List[str]
     proxy_types_not_in_types: List[str]
 

@@ -30,8 +30,8 @@
                 "required": ["Position", "Range", "Height", "Flags"],
                 "properties": {
                   "Position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-                  "Range": {"type": "number"},
-                  "Height": {"type": "number"},
+                  "Range": {"type": "number", "minimum": 0},
+                  "Height": {"type": "number", "minimum": 0},
                   "Flags": {"type": ["integer", "null"], "minimum": 0}
                 }
               }
@@ -39,7 +39,7 @@
           }
         }
       },
-      "DispatchDeChance": {"type": ["number", "null"]},
+      "DispatchDeChance": {"type": ["number", "null"], "minimum": 0},
       "Proxies": {
         "type": "array",
         "items": {
@@ -50,7 +50,7 @@
             "Type": {"type": "string"},
             "Position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
             "Rpy": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-            "DeChance": {"type": ["number", "null"]}
+            "DeChance": {"type": ["number", "null"], "minimum": 0}
           }
         }
       }

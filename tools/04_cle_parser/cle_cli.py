@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Optional
@@ -37,6 +40,32 @@ def _verify_command(args: argparse.Namespace) -> dict:
     )
 
 
+def _number_arg(value: str):
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return value
+    # Keep invalid lexical forms available to the command's strict validator.
+    if "_" in value or not math.isfinite(result):
+        return value
+    return result
+
+
+def _parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
+    errors = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(errors):
+            return build_parser().parse_args(argv)
+    except SystemExit as error:
+        if error.code == 0:
+            raise
+        lines = [line for line in errors.getvalue().splitlines() if line.strip()]
+        message = lines[-1] if lines else f"argument parsing failed with code {error.code}"
+        raise ValueError(message) from error
+    except argparse.ArgumentError as error:
+        raise ValueError(str(error)) from error
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cle_cli", description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -47,7 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     parse.add_argument("--tile", dest="tile", help="named tile preset")
     parse.add_argument(
         "--bbox",
-        type=float,
+        type=_number_arg,
         nargs=4,
         metavar=("MINX", "MINZ", "MAXX", "MAXZ"),
         help="DayZ-meter instance filter; edges are inclusive",
@@ -64,21 +93,23 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--instances", type=Path, required=True)
     verify.add_argument("--placements", type=Path, required=True)
     verify.add_argument("--output", type=Path, required=True)
-    verify.add_argument("--radius", type=float, default=0.05)
-    verify.add_argument("--min-match", type=float, default=0.95)
+    verify.add_argument("--radius", type=_number_arg, default=0.05)
+    verify.add_argument("--min-match", type=_number_arg, default=0.95)
     verify.add_argument("--dry-run", action="store_true")
     verify.set_defaults(func=_verify_command)
     return parser
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
     try:
+        args = _parse_args(argv)
         report = args.func(args)
-    except (OSError, ValueError) as error:
-        print(f"error: {error}", file=sys.stderr)
+        output = json.dumps(report, indent=2, allow_nan=False)
+    except (OSError, ValueError, TypeError) as error:
+        message = " ".join(str(error).splitlines())
+        print(f"error: {message}", file=sys.stderr)
         return 2
-    print(json.dumps(report, indent=2, allow_nan=False))
+    print(output)
     if args.command == "verify-instances" and not report.get("success", False):
         return 1
     return 0

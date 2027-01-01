@@ -8,11 +8,13 @@ nearby objects still receives only one vote from that instance.
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import statistics
 import sys
 from pathlib import Path
-from typing import Dict, Iterator, List, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 from pydantic import TypeAdapter
 
@@ -27,25 +29,74 @@ from cle_models import LootInstance, LootInstancesManifest
 
 
 _ModelMapAdapter = TypeAdapter(Dict[str, str])
+_NUMBER = re.compile(
+    r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$"
+)
+
+
+def _validate_model_map(value) -> Dict[str, str]:
+    if not isinstance(value, dict):
+        raise ValueError("model map must be a flat JSON object with string values")
+    for group, model in value.items():
+        if not isinstance(group, str) or not isinstance(model, str) or not model:
+            raise ValueError("model map values must be non-empty strings")
+    return _ModelMapAdapter.validate_python(value)
+
+
+def _check_output_safety(
+    output_path: Path, instances_path: Path, placements_path: Path
+) -> None:
+    """Refuse input aliases and invalid existing outputs before reading inputs."""
+
+    output_resolved = output_path.resolve()
+    for input_path in (instances_path, placements_path):
+        if output_resolved == input_path.resolve():
+            raise ValueError(f"refusing to overwrite input with output: {output_path}")
+        try:
+            if output_path.exists() and input_path.exists() and output_path.samefile(input_path):
+                raise ValueError(f"refusing to overwrite input with output: {output_path}")
+        except OSError:
+            # Resolved-path comparison above still covers missing paths.  A
+            # permission or stat failure is handled by the subsequent read.
+            pass
+
+    if output_path.is_symlink():
+        raise ValueError(f"refusing to overwrite output symlink: {output_path}")
+    if not output_path.exists():
+        return
+    if not output_path.is_file():
+        raise ValueError(f"output must be a file: {output_path}")
+    try:
+        existing = json.loads(output_path.read_text(encoding="utf-8"))
+        _validate_model_map(existing)
+    except (OSError, ValueError, TypeError) as error:
+        raise ValueError(
+            f"{output_path}: existing output is not a valid model map: {error}"
+        ) from error
+
+
+def _plain_float(value, message: str) -> float:
+    if isinstance(value, str) and not _NUMBER.fullmatch(value.strip()):
+        raise ValueError(message)
+    try:
+        return float(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(message) from error
 
 
 def _positive_radius(value: float) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError) as error:
-        raise ValueError("radius must be a positive finite number") from error
+    message = "radius must be a positive finite number"
+    result = _plain_float(value, message)
     if not math.isfinite(result) or result <= 0:
-        raise ValueError("radius must be a positive finite number")
+        raise ValueError(message)
     return result
 
 
 def _match_threshold(value: float) -> float:
-    try:
-        result = float(value)
-    except (TypeError, ValueError) as error:
-        raise ValueError("min-match must be between 0 and 1") from error
+    message = "min-match must be between 0 and 1"
+    result = _plain_float(value, message)
     if not math.isfinite(result) or not 0.0 <= result <= 1.0:
-        raise ValueError("min-match must be between 0 and 1")
+        raise ValueError(message)
     return result
 
 
@@ -83,6 +134,7 @@ def _iter_nearby_placements(
     grid: Dict[Tuple[int, int], List[int]],
     instances: Sequence[LootInstance],
     radius: float,
+    model_names: Optional[Dict[str, str]] = None,
 ) -> Iterator[Tuple[object, int, float]]:
     """Stream each nearby placement/instance pair exactly once."""
 
@@ -91,6 +143,11 @@ def _iter_nearby_placements(
         for placement in reader:
             if not all(math.isfinite(value) for value in placement.position):
                 raise ValueError(f"{placements_path}: placement {placement.id!r}: non-finite position")
+            model_key = placement.type.casefold()
+            if model_names is not None:
+                # Record spelling for every placement, not only nearby ones:
+                # the first spelling in the file is the output contract.
+                model_names.setdefault(model_key, placement.type)
             for index in _nearby_instances(grid, placement.position, radius):
                 instance = instances[index]
                 dx = placement.position[0] - instance.position[0]
@@ -161,6 +218,9 @@ def run_verify_instances(
     instances_path = Path(instances_path)
     placements_path = Path(placements_path)
     output_path = Path(output_path)
+    # This must precede _load_instances and RawManifestReader, including for a
+    # dry run.  In particular, an output alias can never truncate an input.
+    _check_output_safety(output_path, instances_path, placements_path)
     radius = _positive_radius(radius)
     min_match = _match_threshold(min_match)
     manifest = _load_instances(instances_path)
@@ -179,18 +239,18 @@ def run_verify_instances(
         key = (_cell(instance.position[0], radius), _cell(instance.position[2], radius))
         grid.setdefault(key, []).append(index)
 
-    # instance_stats[index][model] contains distance information for all
-    # nearby placements of that model.  The vote is added later, once per
-    # instance/model pair.
+    # Keys are case-folded model identities.  The separate spelling map keeps
+    # the first spelling encountered in the placements file for output.
     instance_stats: List[Dict[str, dict]] = [dict() for _ in instances]
+    model_names: Dict[str, str] = {}
     for placement, index, distance in _iter_nearby_placements(
-        placements_path, grid, instances, radius
+        placements_path, grid, instances, radius, model_names
     ):
-        model = placement.type
-        stats = instance_stats[index].get(model)
+        model_key = placement.type.casefold()
+        stats = instance_stats[index].get(model_key)
         if stats is None:
             stats = _new_stats()
-            instance_stats[index][model] = stats
+            instance_stats[index][model_key] = stats
         stats["count"] += 1
         stats["distance_sum"] += distance
 
@@ -201,9 +261,9 @@ def run_verify_instances(
     for index, instance in enumerate(instances):
         info = group_info.setdefault(instance.group, {"instances": 0, "models": {}})
         info["instances"] += 1
-        for model, stats in instance_stats[index].items():
+        for model_key, stats in instance_stats[index].items():
             model_info = info["models"].setdefault(
-                model,
+                model_key,
                 {"votes": 0, "distance_sum": 0.0, "distance_count": 0},
             )
             model_info["votes"] += 1
@@ -248,10 +308,10 @@ def run_verify_instances(
     offsets: List[float] = []
     if winners:
         for placement, index, _distance in _iter_nearby_placements(
-            placements_path, grid, instances, radius
+            placements_path, grid, instances, radius, model_names
         ):
             instance = instances[index]
-            if winners.get(instance.group) == placement.type:
+            if winners.get(instance.group) == placement.type.casefold():
                 offsets.append(placement.position[1] - instance.position[1])
 
     report = _base_report(
@@ -265,8 +325,11 @@ def run_verify_instances(
         min_match,
         dry_run,
     )
-    model_map = {group: winners[group] for group in sorted(winners)}
-    _ModelMapAdapter.validate_python(model_map)
+    model_map = {
+        group: model_names[winners[group]]
+        for group in sorted(winners)
+    }
+    _validate_model_map(model_map)
     report["model_map"] = model_map
     if report["success"] and not dry_run:
         write_json(output_path, model_map)
