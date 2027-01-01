@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/cle_manifest.schema.json",
+  "title": "CLE parser manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tile", "bbox", "inputs", "outputs", "limits", "user_aliases", "defaults", "statistics"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "tile": {"type": "string"},
+    "bbox": {
+      "anyOf": [
+        {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+        {"type": "null"}
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "required": ["db/types.xml", "cfglimitsdefinition.xml", "cfglimitsdefinitionuser.xml", "mapgroupproto.xml", "mapgrouppos.xml"],
+      "minProperties": 5,
+      "patternProperties": {
+        "^(db/types\\.xml|cfglimitsdefinition\\.xml|cfglimitsdefinitionuser\\.xml|mapgroupproto\\.xml|mapgrouppos\\.xml)$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "sha256"],
+          "properties": {
+            "file": {"type": "string"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputs": {
+      "type": "object",
+      "required": ["loot_types.json", "loot_groups.json", "loot_instances.json", "cle_manifest.json"],
+      "minProperties": 4,
+      "patternProperties": {
+        "^(loot_types\\.json|loot_groups\\.json|loot_instances\\.json|cle_manifest\\.json)$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "rows"],
+          "properties": {
+            "file": {"type": "string"},
+            "rows": {"type": "integer", "minimum": 0}
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["categories", "tags", "usageflags", "valueflags"],
+      "properties": {
+        "categories": {"type": "array", "items": {"type": "string"}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "usageflags": {"type": "array", "items": {"type": "string"}},
+        "valueflags": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "user_aliases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["usageflags", "valueflags"],
+      "properties": {
+        "usageflags": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {"type": "array", "items": {"type": "string"}}
+          },
+          "additionalProperties": false
+        },
+        "valueflags": {
+          "type": "object",
+          "patternProperties": {
+            "^.*$": {"type": "array", "items": {"type": "string"}}
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "defaults": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "lootmax", "enabled", "de", "width", "height"],
+        "properties": {
+          "name": {"type": "string"},
+          "lootmax": {"type": ["string", "null"]},
+          "enabled": {"type": ["string", "null"]},
+          "de": {"type": ["string", "null"]},
+          "width": {"type": ["string", "null"]},
+          "height": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "statistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "types", "groups", "containers", "points", "proxies", "instances_in", "instances_out",
+        "types_min_above_nominal", "containers_without_points", "case_corrected_instances",
+        "instances_without_group", "unused_groups", "heading_mismatches",
+        "repeated_container_categories", "undefined_limits", "proxy_types_not_in_types"
+      ],
+      "properties": {
+        "types": {"type": "integer", "minimum": 0},
+        "groups": {"type": "integer", "minimum": 0},
+        "containers": {"type": "integer", "minimum": 0},
+        "points": {"type": "integer", "minimum": 0},
+        "proxies": {"type": "integer", "minimum": 0},
+        "instances_in": {"type": "integer", "minimum": 0},
+        "instances_out": {"type": "integer", "minimum": 0},
+        "types_min_above_nominal": {"type": "integer", "minimum": 0},
+        "containers_without_points": {"type": "integer", "minimum": 0},
+        "case_corrected_instances": {"type": "integer", "minimum": 0},
+        "instances_without_group": {"type": "integer", "minimum": 0},
+        "unused_groups": {"type": "integer", "minimum": 0},
+        "heading_mismatches": {"type": "integer", "minimum": 0},
+        "repeated_container_categories": {"type": "integer", "minimum": 0},
+        "undefined_limits": {"type": "array", "items": {"type": "string"}},
+        "proxy_types_not_in_types": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

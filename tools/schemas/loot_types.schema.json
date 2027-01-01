@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/loot_types.schema.json",
+  "title": "CLE loot types (DayZ units)",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "Name", "Nominal", "Min", "Lifetime", "Restock", "QuantMin", "QuantMax", "Cost",
+      "bCountInCargo", "bCountInHoarder", "bCountInMap", "bCountInPlayer", "bCrafted", "bDeloot",
+      "Category", "Usages", "Values", "Tags"
+    ],
+    "properties": {
+      "Name": {"type": "string"},
+      "Nominal": {"type": "integer"},
+      "Min": {"type": "integer"},
+      "Lifetime": {"type": "integer"},
+      "Restock": {"type": "integer"},
+      "QuantMin": {"type": "integer"},
+      "QuantMax": {"type": "integer"},
+      "Cost": {"type": "integer"},
+      "bCountInCargo": {"type": "boolean"},
+      "bCountInHoarder": {"type": "boolean"},
+      "bCountInMap": {"type": "boolean"},
+      "bCountInPlayer": {"type": "boolean"},
+      "bCrafted": {"type": "boolean"},
+      "bDeloot": {"type": "boolean"},
+      "Category": {"type": "string"},
+      "Usages": {"type": "array", "items": {"type": "string"}},
+      "Values": {"type": "array", "items": {"type": "string"}},
+      "Tags": {"type": "array", "items": {"type": "string"}}
+    }
+  }
+}
