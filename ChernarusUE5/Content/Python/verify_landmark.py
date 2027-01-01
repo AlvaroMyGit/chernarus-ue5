@@ -60,6 +60,16 @@ def expected_bounds(verts, raw):
     return low, high
 
 
+def open_blank_map():
+    """Start from an empty level, but never throw away unsaved work."""
+    utils = unreal.EditorLoadingAndSavingUtils
+    unsaved = list(utils.get_dirty_map_packages()) + list(utils.get_dirty_content_packages())
+    if unsaved:
+        raise SystemExit("unsaved changes in the editor; save or discard them first: %s"
+                         % ", ".join(package.get_name() for package in unsaved))
+    utils.new_blank_map(False)
+
+
 def import_mesh(fbx):
     task = unreal.AssetImportTask()
     task.filename = str(fbx)
@@ -75,7 +85,8 @@ def import_mesh(fbx):
     options.static_mesh_import_data.combine_meshes = True
     task.options = options
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
-    return unreal.load_asset(list(task.imported_object_paths)[0])
+    paths = list(task.imported_object_paths)
+    return unreal.load_asset(paths[0]) if paths else None
 
 
 def placed_bounds(mesh, actor):
@@ -104,13 +115,15 @@ def placed_bounds(mesh, actor):
 
 def main(argv):
     fbx, verts_json, shard_json, raw_json, object_id, landscape_dir = argv
-    unreal.EditorLoadingAndSavingUtils.new_blank_map(False)
+    open_blank_map()
 
     landscape_dir = Path(landscape_dir)
     manifest = json.loads((landscape_dir / "landscape_manifest.json").read_text(encoding="utf-8"))
     landscape = unreal.ChernarusLandscapeLibrary.import_landscape_from_r16(
         str(landscape_dir / manifest["heightmap_r16"]), manifest["size"],
         unreal.Vector(*manifest["location_ue_cm"]), unreal.Vector(*manifest["scale_ue"]), "Chernarus_Landscape")
+    if landscape is None:
+        raise SystemExit("Landscape import failed; see the log above")
 
     shard = load_object(shard_json, object_id)
     raw = load_object(raw_json, object_id)
@@ -129,8 +142,7 @@ def main(argv):
     location = unreal.Vector(*shard["position"])
     actor = unreal.EditorLevelLibrary.spawn_actor_from_class(unreal.StaticMeshActor, location, rotation)
     actor.static_mesh_component.set_static_mesh(mesh)
-    # FBX import swaps handedness of local axes, so the DayZ local scale is applied in UE local order
-    # (orientation remap relabels local axes: UE local X = DayZ Z, Y = DayZ X, Z = DayZ Y).
+    # The shard scale is already in UE local axis order (config.scale_dayz_to_ue5), so apply it as is.
     sx, sy, sz = shard["scale"]
     actor.set_actor_scale3d(unreal.Vector(sx, sy, sz))
     log("rotation yaw %.2f pitch %.2f roll %.2f" % (rotation.yaw, rotation.pitch, rotation.roll))
@@ -138,6 +150,8 @@ def main(argv):
     low_p, high_p, count, sections = placed_bounds(mesh, actor)
     low_e, high_e = expected_bounds(verts, raw)
     log("measured %d engine vertices in %d sections" % (count, sections))
+    if not count:
+        raise SystemExit("no vertices could be read from the imported mesh")
 
     names = ("X(north)", "Y(east)", "Z(up)")
     worst = 0.0
@@ -163,6 +177,8 @@ def main(argv):
 
     passed = worst <= TOLERANCE_CM
     log("RESULT %s (worst bound delta %.3f cm, tolerance %.1f cm)" % ("PASS" if passed else "FAIL", worst, TOLERANCE_CM))
+    if not passed:
+        raise SystemExit("landmark verification failed; see the log above")
 
 
 main(sys.argv[1:])

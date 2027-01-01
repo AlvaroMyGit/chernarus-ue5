@@ -61,7 +61,8 @@ Evidence from the 23,126 Cherno-tile placements: among 5,126 same-type object
 pairs 1.5 to 7 m apart with parallel orientation (wall and fence segments),
 the offset between the two runs along the object's own axis in 89.9 percent of
 pairs when rows are the axes, 15.9 percent when columns are (chance is 4.4
-percent). A second, independent confirmation is the firestation check below.
+percent). The firestation check below does not prove this convention, because it
+uses rows on both sides; it confirms that the UE side follows it.
 
 ## Proxies
 

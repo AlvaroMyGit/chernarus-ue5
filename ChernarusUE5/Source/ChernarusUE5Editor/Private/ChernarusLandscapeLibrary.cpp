@@ -3,6 +3,7 @@
 #include "Editor.h"
 #include "EditorLevelUtils.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "Landscape.h"
 #include "LandscapeEdit.h"
@@ -15,14 +16,23 @@ DEFINE_LOG_CATEGORY_STATIC(LogChernarusLandscape, Log, All);
 namespace
 {
 	// Engine constants for the standard 63-quad, single-subsection layout.
-	// Valid vertex counts are N * 63 + 1 (127, 253, 505, 1009, 2017, 4033, 8129);
-	// tools/03_coord_transform/config.py keeps the same list.
 	constexpr int32 SubsectionSizeQuads = 63;
 	constexpr int32 NumSubsections = 1;
 
+	// Supported vertex counts per side, N * 63 + 1. Mirrors LANDSCAPE_VALID_SIZES
+	// in tools/03_coord_transform/config.py (compared by a test).
+	constexpr int32 ValidLandscapeSizes[] = { 127, 253, 505, 1009, 2017, 4033 };
+
 	bool IsValidLandscapeSize(int32 SizeVerts)
 	{
-		return SizeVerts > SubsectionSizeQuads && (SizeVerts - 1) % SubsectionSizeQuads == 0;
+		for (const int32 ValidSize : ValidLandscapeSizes)
+		{
+			if (SizeVerts == ValidSize)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 }
 
@@ -31,7 +41,7 @@ ALandscape* UChernarusLandscapeLibrary::ImportLandscapeFromR16(
 {
 	if (!IsValidLandscapeSize(SizeVerts))
 	{
-		UE_LOG(LogChernarusLandscape, Error, TEXT("Invalid Landscape size %d (need N * %d + 1)."), SizeVerts, SubsectionSizeQuads);
+		UE_LOG(LogChernarusLandscape, Error, TEXT("Unsupported Landscape size %d; see LANDSCAPE_VALID_SIZES in config.py."), SizeVerts);
 		return nullptr;
 	}
 
@@ -40,6 +50,15 @@ ALandscape* UChernarusLandscapeLibrary::ImportLandscapeFromR16(
 	{
 		UE_LOG(LogChernarusLandscape, Error, TEXT("No editor world is available."));
 		return nullptr;
+	}
+
+	for (TActorIterator<ALandscape> It(World); It; ++It)
+	{
+		if (It->GetActorLabel() == Label)
+		{
+			UE_LOG(LogChernarusLandscape, Error, TEXT("A Landscape named %s already exists in this level."), *Label);
+			return nullptr;
+		}
 	}
 
 	TArray<uint8> Bytes;
@@ -109,6 +128,17 @@ bool UChernarusLandscapeLibrary::VerifyLandscapeAgainstR16(
 	if (!Info || !FFileHelper::LoadFileToArray(Bytes, *R16Path)
 		|| Bytes.Num() != static_cast<int64>(SizeVerts) * SizeVerts * sizeof(uint16))
 	{
+		return false;
+	}
+
+	// Without this, a smaller Landscape would be compared with unread memory and
+	// a larger one would pass on a partial comparison.
+	int32 MinX = 0, MinY = 0, MaxX = 0, MaxY = 0;
+	if (!Info->GetLandscapeExtent(MinX, MinY, MaxX, MaxY)
+		|| MinX != 0 || MinY != 0 || MaxX != SizeVerts - 1 || MaxY != SizeVerts - 1)
+	{
+		UE_LOG(LogChernarusLandscape, Error, TEXT("Landscape extent is (%d, %d) to (%d, %d), expected (0, 0) to (%d, %d)."),
+			MinX, MinY, MaxX, MaxY, SizeVerts - 1, SizeVerts - 1);
 		return false;
 	}
 	const uint16* Source = reinterpret_cast<const uint16*>(Bytes.GetData());

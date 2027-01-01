@@ -13,7 +13,7 @@ z north) of the same objects, for the independent expected-bounds computation.
 Proxy objects (names starting "proxy") are excluded: they are placeholders for
 other models, not geometry.
 """
-﻿import os, sys, json, math, bpy, mathutils
+import os, sys, json, math, bpy, mathutils
 P3D, OUT_FBX, OUT_VERTS = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.object.select_all(action="SELECT"); bpy.ops.object.delete()
 bpy.ops.preferences.addon_enable(module="DZObjectBuilder")

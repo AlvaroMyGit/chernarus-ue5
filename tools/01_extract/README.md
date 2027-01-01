@@ -154,7 +154,7 @@ location, scale and expected center position for in-editor checks.
   `LANDSCAPE_Z_SCALE` (200). Sea level is value 32768, so the actor Z equals
   `LANDSCAPE_ORIGIN_OFFSET_Z`.
 - **Size:** `--size` must be a valid Landscape vertex count (127, 253, 505,
-  1009, 2017, 4033, 8129). Full-map resampling (2048 samples is not valid) is a
+  1009, 2017, 4033). Full-map resampling (2048 samples is not valid) is a
   separate decision.
 - **Placement:** the actor location comes from the window's absolute DayZ origin
   (the crop snaps to the 7.5 m grid, so the preset bbox is not used). XY scale is

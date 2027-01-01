@@ -27,15 +27,28 @@ public:
 	 * Create a Landscape actor in the current editor world from an .r16 file.
 	 *
 	 * @param R16Path     Absolute path to landscape_heightmap.r16.
-	 * @param SizeVerts   Vertices per side; must be a valid Landscape size (127, 253, 505, ...).
+	 * @param SizeVerts   Vertices per side; one of LANDSCAPE_VALID_SIZES in config.py.
 	 * @param Location    Actor location in cm (vertex 0,0), taken from the manifest.
 	 * @param Scale       Actor scale: XY = cell size in cm, Z = height scale.
 	 * @param Label       Actor label shown in the outliner.
-	 * @return The new Landscape, or null if the file, size or world was invalid.
+	 * @return The new Landscape, or null if the file, size or world was invalid or the label is taken.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Chernarus|Landscape")
 	static ALandscape* ImportLandscapeFromR16(
 		const FString& R16Path, int32 SizeVerts, FVector Location, FVector Scale, const FString& Label);
+
+	/**
+	 * Read every vertex height back out of the Landscape's heightmap texture and
+	 * compare it with the source .r16 as exact uint16 values (no interpolation, no
+	 * collision). This is the ground truth for "did the import preserve the data".
+	 *
+	 * @param OutMismatches  Number of vertices whose stored value differs from the file.
+	 * @param OutMaxDelta    Largest |stored - file| in raw uint16 steps.
+	 * @return false when the file or Landscape could not be read, or their sizes differ.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Chernarus|Landscape")
+	static bool VerifyLandscapeAgainstR16(
+		ALandscapeProxy* Landscape, const FString& R16Path, int32 SizeVerts, int32& OutMismatches, int32& OutMaxDelta);
 
 	/**
 	 * Sample the Landscape's collision height at a world XY position.
@@ -48,19 +61,6 @@ public:
 	 * Python: the binding returns the height as a float on success and None on
 	 * failure (not a tuple).
 	 */
-	/**
-	 * Read every vertex height back out of the Landscape's heightmap texture and
-	 * compare it with the source .r16 as exact uint16 values (no interpolation, no
-	 * collision). This is the ground truth for "did the import preserve the data".
-	 *
-	 * @param OutMismatches  Number of vertices whose stored value differs from the file.
-	 * @param OutMaxDelta    Largest |stored - file| in raw uint16 steps.
-	 * @return false when the file or Landscape could not be read.
-	 */
-	UFUNCTION(BlueprintCallable, Category = "Chernarus|Landscape")
-	static bool VerifyLandscapeAgainstR16(
-		ALandscapeProxy* Landscape, const FString& R16Path, int32 SizeVerts, int32& OutMismatches, int32& OutMaxDelta);
-
 	UFUNCTION(BlueprintCallable, Category = "Chernarus|Landscape")
 	static bool GetLandscapeHeightAtXY(ALandscapeProxy* Landscape, FVector2D WorldXY, float& OutZ, int32 HeightfieldSource = 0);
 };

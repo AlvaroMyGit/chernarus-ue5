@@ -8,9 +8,12 @@ Run inside the editor, for example headless:
 (`-ExecCmds` splits on commas: pass a single path argument, no commas.)
 
 Requires the ChernarusUE5Editor module (UChernarusLandscapeLibrary). The
-manifest is validated first; a stale height encoding or a scale that disagrees
-with tools/03_coord_transform/config.py is refused. After import the script
-checks the result two ways:
+manifest is validated first; a stale height encoding or Z scale is refused (the
+expected values below mirror tools/03_coord_transform/config.py). The Landscape
+is built in a new blank map that is not saved: this script is a check, and world
+assembly (slice B4) creates the map that is kept. It stops if the editor has
+unsaved changes, and ends with an error if any check fails. After import the
+script checks the result two ways:
 
 1. Exact: every vertex is read back from the heightmap texture and compared with
    the source .r16 as raw uint16 (the hard gate; proves the data is preserved).
@@ -58,11 +61,14 @@ def load_manifest(directory):
     return manifest
 
 
-def find_existing():
-    for actor in unreal.EditorLevelLibrary.get_all_level_actors():
-        if isinstance(actor, unreal.LandscapeProxy) and actor.get_actor_label() == LABEL:
-            return actor
-    return None
+def open_blank_map():
+    """Start from an empty level, but never throw away unsaved work."""
+    utils = unreal.EditorLoadingAndSavingUtils
+    unsaved = list(utils.get_dirty_map_packages()) + list(utils.get_dirty_content_packages())
+    if unsaved:
+        raise SystemExit("unsaved changes in the editor; save or discard them first: %s"
+                         % ", ".join(package.get_name() for package in unsaved))
+    utils.new_blank_map(False)
 
 
 def expected_world_z(manifest, heights, row, col):
@@ -164,19 +170,18 @@ def main(argv):
     directory = Path(argv[0])
     manifest = load_manifest(directory)
 
-    unreal.EditorLoadingAndSavingUtils.new_blank_map(False)
-    landscape = find_existing()
-    if landscape is None:
-        landscape = unreal.ChernarusLandscapeLibrary.import_landscape_from_r16(
-            str(directory / manifest["heightmap_r16"]),
-            manifest["size"],
-            unreal.Vector(*manifest["location_ue_cm"]),
-            unreal.Vector(*manifest["scale_ue"]),
-            LABEL,
-        )
+    open_blank_map()
+    landscape = unreal.ChernarusLandscapeLibrary.import_landscape_from_r16(
+        str(directory / manifest["heightmap_r16"]),
+        manifest["size"],
+        unreal.Vector(*manifest["location_ue_cm"]),
+        unreal.Vector(*manifest["scale_ue"]),
+        LABEL,
+    )
     if landscape is None:
         raise SystemExit("Landscape import failed; see the log above")
-    verify(landscape, manifest, directory)
+    if not verify(landscape, manifest, directory):
+        raise SystemExit("Landscape verification failed; see the log above")
 
 
 main(sys.argv[1:])
