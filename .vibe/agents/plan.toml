@@ -1,6 +1,5 @@
-# Planning subagent: route architecture, matrix math, and complex C++
-# replication tasks (GAS / FFastArraySerializer) here before editing
-# multi-module C++ headers. See AGENTS.md section 6.
+# Optional planning subagent for someone using Vibe interactively. The normal
+# workflow does not use it: architecture work goes to Claude (COLLABORATION.md).
 agent_type = "subagent"
 description = "Architecture, coordinate math, and complex C++ replication planning"
 approval_policy = "ask"

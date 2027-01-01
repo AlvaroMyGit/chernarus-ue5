@@ -106,7 +106,7 @@ confirms the UE-side implementation, the mesh rule and the position agree with i
 ## Not yet verified
 
 - Visual check in a rendered viewport (all checks so far are numeric and headless).
-- Mirrored (negative-determinant) placements with negative scale (slice A1
-  produces them; none exist in the Cherno tile).
+- Mirrored placements with negative scale. The tools support them, but none of
+  the 2,971,218 objects on the full map is mirrored (slice A1).
 - Non-first LODs, collision and geometry LODs, proxies, `model.cfg` bones.
 - Materials and textures in UE (PNG and rvmat conversion verified separately).

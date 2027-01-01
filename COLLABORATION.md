@@ -36,8 +36,8 @@ Do not rewrite or force-push another agent's branch.
 
 - **Claude (tech lead):** writes briefs and contracts, owns the UE5 code and
   coordinate math, runs acceptance checks on real data.
-- **Mistral:** implements scripts, parsers, and batch jobs, following the
-  routing in `AGENTS.md` section 6.
+- **Mistral:** implements scripts, parsers, and batch jobs, on Vibe's default
+  model.
 - **Antigravity (independent reviewer):** reviews Claude's PRs, and implements
   repository tooling and CI slices.
 
@@ -123,12 +123,16 @@ Measured on 2027-01-01 (`vibe` 3.2.10, `agy` 1.6.7):
 
 | | Mistral Vibe | Antigravity |
 |---|---|---|
-| Implement | `vibe --prompt-file F --approval-policy accept-edits --max-price 5 --time-limit 1800` | `agy -p "..." --mode accept-edits` |
+| Implement | `vibe --prompt-file F --trust --approval-policy accept-edits --max-price 5 --time-limit 1800` | `agy -p "..." --mode accept-edits` |
 | Review only | not used | `agy -p "..." --mode plan` |
 | Continue a session | `--resume <session id>` | `--conversation <id>` |
-| Loads `AGENTS.md` | only if the folder is trusted | yes |
+| Loads `AGENTS.md` | only if the folder is trusted; `--trust` trusts it for that run | yes |
 | Loads `COLLABORATION.md` | no | no |
 | Shell command when unattended | denied, the run continues | denied, **the run ends with no output** |
+
+Vibe ignores `default_approval_policy` in the project's `.vibe/config.toml` and
+says so when it starts. Only the user's own Vibe settings or `--approval-policy`
+count, so always pass the option.
 
 So every prompt must:
 
@@ -153,6 +157,9 @@ real data, so a brief must give them what the data would have shown:
 
 Synthetic tests repeat the author's misreadings. A parser is accepted only after
 it has run on the real files and matched those counts.
+
+When a slice is finished, rewrite its brief to describe what was built, so that
+no document describes an old state. Git keeps the original.
 
 ## Two machines
 

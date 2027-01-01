@@ -11,13 +11,12 @@ it. Last reviewed: 2027-01-01, `main` at `7f7d6b8`.
 | Milestone | Done when | Needs |
 |---|---|---|
 | **M1: Cherno sandbox, placeholders** | 253x253 Landscape plus every Cherno-tile placement as a cube at the right position, orientation and height, checked at the firehouse | sharded placements, Landscape import script |
-| **M2: Real meshes** | Cherno buildings and props render with textures | DayZ Tools or Mikero (p3d to FBX), mesh-axis contract |
+| **M2: Real meshes** | Cherno buildings and props render with textures | batch model and texture conversion (A3), mesh-axis contract |
 | **M3: Virtual loot** | Loot spawns near a player from CLE data, despawns when they leave | CLE parsers, loot subsystem |
 | **M4: Survival loop** | Inventory, movement and survival stats work under `Net PktLag=100` | M1 plus Phase 5 C++ |
 
-M1 and M3 do not depend on each other, so they run in parallel. M2 is the
-riskiest item (ODOL `.p3d` is not readable by Blender), so its spike (B3)
-starts first among the Claude slices.
+M1 and M3 do not depend on each other, so they run in parallel. M2 was the
+riskiest item; its spike (B3) proved the conversion route on one model.
 
 ## Ownership
 
@@ -48,7 +47,7 @@ and a note in the PR.
 ```
 .wrp ──01_extract──► placements shards (JSON) ──► UE assemble_world.py   (Claude)
 .wrp ──01_extract──► terrain NPY/PNG ──landscape──► .r16 + manifest ──► UE import   (Claude)
-types.xml etc ──04_cle_parser──► loot DataTable CSV/JSON ──► UE loot subsystem   (Claude)
+loot economy XML ──04_cle_parser──► loot JSON ──► UE loot subsystem   (Claude)
 .p3d ──02_blender_convert──► FBX + materials.json ──► UE import_assets.py   (Claude)
 ```
 
@@ -64,23 +63,13 @@ Rules for the contracts:
 
 Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 
-### Track A: Mistral (one active branch by default; one exception)
+### Track A: Mistral (one active branch)
 
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
-| A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests. Brief: `docs/briefs/A1-placements-hardening.md`. Merged (PR 12) | done |
-| A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent) | todo |
+| A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | mirrored objects, scale axis order, 480 m placement shards with an index. Described in `docs/briefs/A1-placements-hardening.md` | done (PR 12) |
+| A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | the five loot economy XML files to validated JSON, and `verify-instances`, which checks loot positions against the placed objects. Brief: `docs/briefs/A2-cle-parsers.md` | review (PR 15, brief in PR 14) |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`; brief still to write | todo |
-
-Order is A1 then A2. A1 is smaller and unblocks M1.
-
-**Exception:** A2 may run in parallel with A1 only when A1 is stalled (waiting
-on review or blocked on a decision) and the human approver says so. The two
-must have disjoint file scopes: A1 touches `tools/01_extract/**` and the
-placements schema; A2 touches `tools/04_cle_parser/**`, `loot_*` schemas and
-its own tests. Neither edits `pyproject.toml` or `uv.lock` while the other
-branch is open. Both branches start from the same `main` SHA. If A1's
-review forces changes outside its scope, stop A2 and serialize.
 
 ### Track B: Claude
 
@@ -91,7 +80,7 @@ review forces changes outside its scope, stop A2 and serialize.
 | B2 | Landscape import and landmark check | `claude/landscape-import` | `ChernarusUE5Editor` module (`UChernarusLandscapeLibrary`), `Content/Python/import_landscape.py` (exact readback of all 64,009 vertices, collision cross-check), `Content/Python/verify_landmark.py` (firestation placed, bounds match to 0.00 cm), matrix convention pinned in `docs/contracts/mesh_axes.md` | review |
 | B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | done |
 | B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | todo (A1 done, B2 in review) |
-| B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable rows, proximity materialization | blocked on A2 |
+| B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | blocked on A2 (in review) |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
 
@@ -113,7 +102,8 @@ Antigravity also reviews every later Claude PR. Those reviews need no branch.
 Repository (slice C2):
 
 - [ ] CI check that fails when a game file is committed (`.pbo`, `.wrp`, `.p3d`,
-      `.paa`, `.rvmat`, game `.xml`). `.gitignore` only covers two folders.
+      `.paa`, `.rvmat`, game `.xml`). `.gitignore` covers the known folders and
+      file types, but not game `.xml` in other places, and `git add -f` skips it.
 - [ ] The same check as a local pre-push hook. The repository is public, so CI
       alone reports the problem after the file is already out. A hook does
       nothing until it is enabled, so document the command and run it on both
@@ -123,6 +113,13 @@ Repository (slice C2):
 - [ ] One command that runs the parsers on the real files and compares the
       counts with the brief. Local only; CI never sees game files. Claude writes
       this one in `tools/checks/`, because it needs the data.
+
+Pipeline (Mistral, small fixes in `tools/01_extract/`):
+
+- [ ] `unpack --dry-run` and `heightmap --dry-run` with an external tool do not
+      show the command they would run: the report's `command` field is
+      overwritten with the subcommand name.
+- [ ] `--extractor-cmd` drops the backslashes of an unquoted Windows path.
 
 GitHub settings (human):
 
@@ -155,6 +152,9 @@ stated tolerance, a contract needs to change, or two agents need the same file.
 
 ### Windows machine (UE5, Blender, DayZ Tools)
 
+**To check:** this table was written on 2026-12-31 and has not been confirmed
+since. Go through it at that machine, then remove this note.
+
 | Item | State |
 |---|---|
 | UE 5.4.4, editor target builds | ready |
@@ -181,5 +181,4 @@ stated tolerance, a contract needs to change, or two agents need the same file.
   is slice A3.
 - Full-map Landscape size is undecided (2017 or 4033 vertices); not needed for
   the sandbox.
-- Grid-node sample alignment is unverified in the editor until B2.
 - Gameplay C++ must pass the `Net PktLag=100` check before merge (`AGENTS.md`).

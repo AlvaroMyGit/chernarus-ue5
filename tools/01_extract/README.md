@@ -1,4 +1,4 @@
-# Phase 1 — Raw Extraction & 1 km² Sandbox Setup
+# 01_extract: placements, terrain and Landscape export
 
 CLI wrappers for the offline extraction pipeline. Binary `.pbo` / `.wrp`
 payloads remain external inputs. The `unpack` and `heightmap` commands build
@@ -9,19 +9,20 @@ never printed into LLM context.
 
 ## Commands
 
-Run from `tools/` with `uv`:
+Run everything from `tools/`, with `uv`. The data folders are one level up, so
+their paths start with `../`:
 
 ```bash
 # Convert raw placements JSON -> validated UE5 manifest (DayZ m -> UE5 cm)
 uv run python 01_extract/extract.py placements \
-  --input raw_data/raw_placements.json \
-  --output staging/placements.json \
+  --input ../raw_data/raw_placements.json \
+  --output ../staging/placements.json \
   --bbox 0 0 1000 1000 --sandbox
 
 # Use a named sandbox tile preset instead of a manual bbox
 uv run python 01_extract/extract.py placements \
-  --input raw_data/raw_placements.json \
-  --output staging/placements.json \
+  --input ../raw_data/raw_placements.json \
+  --output ../staging/placements.json \
   --tile elektrozavodsk_1km
 
 # Compute a 1km x 1km bbox around a measured landmark center
@@ -32,12 +33,12 @@ uv run python 01_extract/extract.py placements --input raw.json --output out.jso
 
 # Unpack a .pbo archive (external extractor, auto-discovered or explicit)
 uv run python 01_extract/extract.py unpack \
-  --pbo raw_data/example.pbo --output raw_data/example \
+  --pbo ../raw_data/example.pbo --output ../raw_data/example \
   --extractor-cmd 'PboExtract {input} {output}' --dry-run
 
 # Export heightmap / splatmaps from a .wrp via an external tool
 uv run python 01_extract/extract.py heightmap \
-  --wrp raw_data/example.wrp --output staging/example \
+  --wrp ../raw_data/example.wrp --output ../staging/example \
   --extractor-cmd '<wrp-tool> {input} {output}' --dry-run
 
 # Reader-based Chernogorsk heightmap and index/splatmap export (OPRW v32).
@@ -63,6 +64,20 @@ uv run python 01_extract/extract.py placements \
   --output ../staging/chernogorsk_placements.json \
   --tile chernogorsk_1km
 ```
+
+External tools are started through `--extractor-cmd`, a command template with
+`{input}` and `{output}`. Without it, `unpack` looks for Mikero's `pboExtract`.
+`BankRev` from DayZ Tools takes the output first (this combination has not been
+run yet):
+
+```bash
+uv run python 01_extract/extract.py unpack \
+  --pbo ../raw_data/example.pbo --output ../raw_data/example \
+  --extractor-cmd '"C:/path/to/DayZ Tools/Bin/PboUtils/BankRev.exe" -f {output} {input}'
+```
+
+Use forward slashes and inner quotes as shown: backslashes in an unquoted path
+are lost.
 
 ## Flags
 
@@ -159,9 +174,11 @@ location, scale and expected center position for in-editor checks.
 - **Placement:** the actor location comes from the window's absolute DayZ origin
   (the crop snaps to the 7.5 m grid, so the preset bbox is not used). XY scale is
   `cell_size_m * 100` (750).
-- **Unverified in-editor:** samples are assumed to sit on grid nodes
-  (`[r, c]` at `x = c * cell`, `z = r * cell`). Check that the actor center
-  matches `center_ue_cm` at the firehouse before trusting it.
+- **Sample position:** samples sit on grid nodes: `[r, c]` is at `x = c * cell`,
+  `z = r * cell`. Checked against the game's own data on the Cherno tile: the
+  heights of 7,774 placed plants fit the terrain with a median spread of 4 cm
+  this way, and of 23 cm or more when the grid is shifted by a quarter of a cell
+  or more. `Content/Python/import_landscape.py` checks the import in the editor.
 
 ## Raw placements format
 
@@ -227,6 +244,6 @@ scale. UE5 scale components use `config.scale_dayz_to_ue5` and may be negative.
 ## Before full-map runs
 
 1. Verify transforms against known landmarks in the 1 km × 1 km sandbox tile.
-2. Euler rotator extraction from orientation matrices can be added once the
-   basis remap is verified in-editor (avoid naive Euler negation).
+2. Build UE rotations from the matrix rows as `docs/contracts/mesh_axes.md`
+   describes. Never negate Euler angles by hand.
 3. Keep all test runs behind `--sandbox` / `--bbox` / `--dry-run`.
