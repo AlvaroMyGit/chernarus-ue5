@@ -79,8 +79,7 @@ on review or blocked on a decision) and the human approver says so. The two
 must have disjoint file scopes: A1 touches `tools/01_extract/**` and the
 placements schema; A2 touches `tools/04_cle_parser/**`, `loot_*` schemas and
 its own tests. Neither edits `pyproject.toml` or `uv.lock` while the other
-branch is open, and A2's one `config.py` helper is requested from Claude, not
-written by Mistral. Both branches start from the same `main` SHA. If A1's
+branch is open. Both branches start from the same `main` SHA. If A1's
 review forces changes outside its scope, stop A2 and serialize.
 
 ### Track B: Claude
