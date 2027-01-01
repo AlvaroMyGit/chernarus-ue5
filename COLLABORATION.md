@@ -16,19 +16,38 @@ the head SHA as of this handoff; the PR itself is the source of truth.
 
 Attribution convention:
 
-- Branches: `claude/<slice>` for Claude and `vibe/<slice>-dbc11f` for Vibe.
-- PR title tag: `[Claude]` or `[Vibe]`.
-- Commit author: the agent's own name and email, passed per commit with
-  `git -c user.name=... -c user.email=...`; never edit Git config.
+| Agent | Branch | PR tag | Commit author |
+|---|---|---|---|
+| Claude | `claude/<slice>` | `[Claude]` | `Claude <noreply@anthropic.com>` |
+| Mistral Vibe | `vibe/<slice>-dbc11f` | `[Vibe]` | `Mistral Vibe <vibe@mistral.ai>` |
+| Antigravity | `agy/<slice>` | `[Agy]` | `Antigravity <antigravity@agents.invalid>` |
+
+A branch belongs to one slice, not to an agent: cut a new one for each slice and
+delete it after the merge. Pass the author per commit with
+`git -c user.name=... -c user.email=...`; never edit Git config.
 
 Do not rewrite or force-push another agent's branch.
 
 ## Project roles
 
-- **Claude (tech lead):** reviewer for architecture, coordinate math, and
-  cross-phase contracts.
+- **Claude (tech lead):** writes briefs and contracts, owns the UE5 code and
+  coordinate math, runs acceptance checks on real data.
 - **Mistral:** implements scripts, parsers, and batch jobs, following the
   routing in `AGENTS.md` section 6.
+- **Antigravity (independent reviewer):** reviews Claude's PRs, and implements
+  repository tooling and CI slices.
+
+The author of a PR never reviews it:
+
+| Author | Reviewer |
+|---|---|
+| Claude | Antigravity |
+| Mistral | Claude |
+| Antigravity | Claude |
+
+A review is advice. The reviewer checks each finding against the code before
+reporting it, and the author answers every finding: fixed, or why not. If they
+still disagree, the human decides.
 
 ## Workflow
 
@@ -51,6 +70,57 @@ Do not rewrite or force-push another agent's branch.
    stacked pair. Auto-fix must run in the session of the agent that owns that
    PR's branch, so a fix is never pushed into another agent's branch. Re-evaluate
    it after retargeting.
+
+## Running the agents from the command line
+
+Each agent works in its own worktree, next to the main clone. A worktree has no
+`raw_data/` or `staging/`, so game files stay out of the agent's working folder.
+Never start Mistral or Antigravity in the main clone.
+
+```bash
+git fetch origin
+git worktree add -b agy/<slice> ../chernarus-ue5-agy origin/main
+git worktree remove ../chernarus-ue5-agy     # after the branch is pushed
+```
+
+Measured on 2027-01-01 (`vibe` 3.2.10, `agy` 1.6.7):
+
+| | Mistral Vibe | Antigravity |
+|---|---|---|
+| Implement | `vibe --prompt-file F --approval-policy accept-edits --max-price 5 --time-limit 1800` | `agy -p "..." --mode accept-edits` |
+| Review only | not used | `agy -p "..." --mode plan` |
+| Continue a session | `--resume <session id>` | `--conversation <id>` |
+| Loads `AGENTS.md` | only if the folder is trusted | yes |
+| Loads `COLLABORATION.md` | no | no |
+| Shell command when unattended | denied, the run continues | denied, **the run ends with no output** |
+
+So every prompt must:
+
+- name the files to read, including the brief and `COLLABORATION.md`;
+- say that shell commands will be refused, and not depend on them;
+- for a review, supply the diff as a file in the worktree.
+
+Neither agent can run tests, commit or push this way. Claude runs the tests,
+commits under the agent's name on the agent's branch, and pushes only when the
+human asks.
+
+## Briefs
+
+Claude writes one brief per slice in `docs/briefs/`. Agents cannot see the real
+data, so a brief must give them what the data would have shown:
+
+- state the notation, for example which XML names are attributes;
+- list the real value ranges and every exception (repeats, blanks, odd casing);
+- measure the counts first and put them in the brief as acceptance checks.
+
+Synthetic tests repeat the author's misreadings. A parser is accepted only after
+it has run on the real files and matched those counts.
+
+## Two machines
+
+Push before leaving a machine, even unfinished work on its own branch, and run
+`git fetch` before starting on the other one. Only GitHub is shared:
+`raw_data/`, `staging/` and worktrees are local to each machine.
 
 ## Parallel work rules
 
