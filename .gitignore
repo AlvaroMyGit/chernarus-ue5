@@ -1,8 +1,30 @@
-# Raw and staged data (proprietary Bohemia assets — never commit)
-raw_data/*
-!raw_data/.gitkeep
-staging/*
-!staging/.gitkeep
+# Raw and staged data (proprietary Bohemia assets — never commit).
+# The ** forms also cover a folder created in the wrong place, such as
+# tools/staging/ when a command is run with the wrong relative path.
+**/raw_data/*
+!/raw_data/.gitkeep
+**/staging/*
+!/staging/.gitkeep
+
+# Game files and files converted from them, wherever they end up
+*.pbo
+*.wrp
+*.p3d
+*.paa
+*.rvmat
+*.fbx
+*.r16
+*.npy
+
+# Unreal assets built from game data: imported meshes, loot tables and maps
+ChernarusUE5/Content/B2/
+ChernarusUE5/Content/DataTables/*
+!ChernarusUE5/Content/DataTables/.gitkeep
+ChernarusUE5/Content/Maps/*
+!ChernarusUE5/Content/Maps/.gitkeep
+
+# Outside tools, such as the Blender add-on (GPL-3.0, never part of this repo)
+/external/
 
 # Unreal Engine
 ChernarusUE5/Intermediate/
