@@ -65,7 +65,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
 | A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests. Brief: `docs/briefs/A1-placements-hardening.md` | brief |
-| A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent) | todo |
+| A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent). Brief: `docs/briefs/A2-cle-parsers.md` | wip |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`; brief still to write | todo |
 
 Order is A1 then A2. A1 is smaller and unblocks M1.

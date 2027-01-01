@@ -1,0 +1,189 @@
+# Brief A2: CLE parsers (for Mistral Vibe)
+
+Read first: `COLLABORATION.md`, `docs/WORKPLAN.md`, `AGENTS.md` sections 3, 4
+and 6.
+
+- **Branch:** `vibe/cle-parsers-dbc11f`, stacked on `claude/a2-brief`.
+- **PR title:** `[Vibe] CLE parsers: loot types, building groups, instances`
+- **Do not** push, merge, force-push or edit Git config.
+- **Game data:** the real XML is not in your checkout, on purpose. It must not
+  be uploaded (`AGENTS.md` section 1). Build against the structure below and
+  synthetic fixtures. Claude runs the real-data acceptance checks.
+- **Fixtures use invented names only** (`TestCrate`, `UsageA`, `Land_TestHut`).
+  Do not write DayZ class, item, building or zone names from memory, in code,
+  tests or docs.
+
+## Owned files
+
+You may create or edit:
+
+- `tools/04_cle_parser/**` (remove its `.gitkeep`)
+- `tools/schemas/loot_types.schema.json`, `loot_groups.schema.json`,
+  `loot_instances.schema.json`, `cle_manifest.schema.json`
+- `tools/tests/test_cle_parser.py`
+
+You must not edit `tools/01_extract/**`, `tools/03_coord_transform/**`,
+`pyproject.toml`, `uv.lock`, `ChernarusUE5/**` or existing tests. No new
+dependencies: use the standard library, pydantic and (tests only) jsonschema.
+
+**Module names:** tests put several tool folders on `sys.path`, and
+`01_extract` already owns `common`, `models`, `extract`, `pipeline`, `tiles`,
+`transform`. Prefix every module here with `cle_` (`cle_models.py`,
+`cle_parse.py`, `cle_verify.py`, `cle_cli.py`). Import `common`, `tiles` and
+`raw_stream` from `01_extract` the way `transform.py` imports `config`. Reuse
+them; do not copy them.
+
+## Input structure
+
+Default source folder: `raw_data/cle/chernarusplus/`.
+
+```
+db/types.xml
+  types > type[name]
+    nominal lifetime restock min quantmin quantmax cost    one integer each
+    flags[count_in_cargo count_in_hoarder count_in_map
+          count_in_player crafted deloot]                  each "0" or "1"
+    category[name] 0..1   usage[name] 0..n   value[name] 0..n   tag[name] 0..n
+
+cfglimitsdefinition.xml
+  lists > categories>category[name], tags>tag[name],
+          usageflags>usage[name], valueflags>value[name]
+cfglimitsdefinitionuser.xml
+  user_lists > usageflags>user[name]>usage[name],
+               valueflags>user[name]>value[name]           named aliases
+
+mapgroupproto.xml
+  prototype > defaults > default[name, lootmax? enabled? de? width? height?]
+  prototype > group[name, lootmax?]
+    usage[name] 0..n
+    container[name, lootmax?] 1..n
+      category[name] 0..n   tag[name] 0..n
+      point[pos="x y z", range, height, flags?] 0..n
+    dispatch[dechance?] 0..1 > proxy[type, pos="x y z", rpy="a b c", dechance?]
+
+mapgrouppos.xml
+  map > group[name, pos="x y z", rpy="a b c", a]
+```
+
+Things the real data does that a careless parser gets wrong:
+
+1. **Instance names differ from prototype names in letter case** for 148
+   instances. Join case-insensitively and output the prototype's spelling.
+   Two prototypes that collide when lowercased are an error.
+2. `a` equals `90 - rpy[2]` (mod 360) for every instance. Keep both values raw
+   and report how many disagree by more than 0.01 degrees. Do **not** convert
+   to a UE rotation; Claude decides that convention.
+3. `quantmin`/`quantmax` of `-1` means "not applicable". Keep `-1`.
+4. `min > nominal` happens (172 types). Keep the values and count them. Do not
+   correct them.
+5. 16 containers have no points. Keep them.
+6. A missing `lootmax`, `dechance` or point `flags` is `null`, never `0`.
+
+Anything else unexpected (missing required element, non-integer, wrong vector
+length, non-finite number, unknown flag value, duplicate name) is an error that
+names the file and the element. Never skip a record silently.
+
+## Outputs
+
+Everything stays in **DayZ units** (meters, degrees, raw axes). The first two
+are top-level JSON arrays with a `Name` key, because that is what the UE
+DataTable importer reads. Field names are a contract with the C++ row structs.
+
+- `loot_types.json`, one row per type: `Name`, `Nominal`, `Min`, `Lifetime`,
+  `Restock`, `QuantMin`, `QuantMax`, `Cost`, `bCountInCargo`,
+  `bCountInHoarder`, `bCountInMap`, `bCountInPlayer`, `bCrafted`, `bDeloot`
+  (booleans), `Category` (string, empty if none), `Usages`, `Values`, `Tags`
+  (string arrays in file order).
+- `loot_groups.json`, one row per prototype: `Name`, `LootMax`, `Usages`,
+  `Containers` [`Name`, `LootMax`, `Categories`, `Tags`, `Points`
+  [`Position`, `Range`, `Height`, `Flags`]], `DispatchDeChance`, `Proxies`
+  [`Type`, `Position`, `Rpy`, `DeChance`].
+- `loot_instances.json`: `{schema_version: 1, tile, instances: [{id, group,
+  position, rpy, a}]}`. `id` is `mapgroup_<zero-based file index>`, assigned
+  before filtering so it is stable across tiles.
+- `cle_manifest.json`: `schema_version: 1`, tile, bbox, SHA-256 of every input,
+  file name and row count of every output, the limits and their user aliases,
+  the raw `defaults` entries, and the statistics listed below.
+
+Validate every output with pydantic before writing, and ship a matching JSON
+schema. The schemas set `additionalProperties: false`.
+
+## Commands
+
+`tools/04_cle_parser/cle_cli.py`:
+
+### `parse`
+
+`--source-dir`, `--output-dir` (default `staging/cle`), `--tile`, `--bbox`,
+`--sandbox`, `--tiles-file`, `--dry-run`, `--force`.
+
+- The bbox filters **instances only**, as `minX minZ maxX maxZ` on `pos[0]` and
+  `pos[2]`. Use `tiles.resolve_tile`, and the same edge rule as
+  `pipeline.in_bbox`.
+- Parse and validate all files before writing any.
+- Cache on the hashes of all inputs plus the tile, bbox and schema version. A
+  cached run must also check that its outputs still exist. `--force` ignores
+  the cache. `--dry-run` writes nothing, not even the cache or folder.
+- Refuse to write into a non-empty folder that this tool did not create.
+- Print a JSON report with: types, groups, containers, points, proxies,
+  instances in and out, `types_min_above_nominal`, `containers_without_points`,
+  `case_corrected_instances`, `instances_without_group`,
+  `unused_groups` (no instance in the whole map, before filtering),
+  `heading_mismatches`, `undefined_limits` (names used in `types.xml` or
+  `mapgroupproto.xml` but absent from the limits files) and
+  `proxy_types_not_in_types`.
+
+### `verify-instances`
+
+`--instances loot_instances.json`, `--placements RAW.json` (the raw dump from
+`wrp-placements`, in DayZ meters), `--output classname_model_map.json`,
+`--radius` (default `0.5`), `--min-match` (default `0.95`), `--dry-run`.
+
+Checks that loot instances sit on real WRP objects and learns which model each
+group name belongs to:
+
+1. Stream placements with `RawManifestReader`. Index the **instances** in a
+   horizontal (X, Z) grid, not the placements; there can be 3 million of them.
+2. For each instance, collect the distinct models within the radius. Each
+   instance gives one vote to each of those models for its group.
+3. A group's model is the one with the most votes. Break ties by smaller mean
+   distance, then by name.
+4. An instance is verified when its group's model is among its candidates.
+
+Report instances, verified, match ratio, unmatched groups, ties, groups with a
+single instance (weak evidence), and min/median/max of `placement Y - instance
+Y` for verified pairs. Report the vertical offset; do not filter on it. Below
+`--min-match`, or with zero instances, exit with code 1 and do not write the
+map.
+
+## Tests
+
+Small synthetic XML in `tmp_path`. Cover: each numbered point above, each error
+case, bbox filtering with stable ids, dry run writes nothing, cache hit, cache
+miss after an input changes, foreign folder refused, JSON schema validation of
+all four outputs, and for `verify-instances`: a full match, a neighbour object
+inside the radius that loses the vote, a tie, and a failure below the
+threshold.
+
+## Acceptance (Claude runs these)
+
+1. `cd tools && uv run pytest -q` passes; the existing 54 tests are unchanged.
+2. Counts on the real files (DayZ client build 27408730):
+
+| Statistic | Expected |
+|---|---|
+| types / `types_min_above_nominal` | 2,389 / 172 |
+| groups / containers / points / proxies | 436 / 831 / 11,094 / 265 |
+| `containers_without_points` | 16 |
+| instances, whole map | 11,679 |
+| instances, `chernogorsk_1km` | 629 |
+| `case_corrected_instances` | 148 |
+| `instances_without_group` / `unused_groups` | 0 / 167 |
+| `heading_mismatches` | 0 |
+| `undefined_limits` / `proxy_types_not_in_types` | 0 / 0 |
+
+3. `verify-instances` on the Cherno tile, once a WRP dump is available.
+
+## Stop and ask when
+
+You need a file you do not own, a dependency, or a change to the output fields.
