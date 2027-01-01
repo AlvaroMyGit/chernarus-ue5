@@ -120,13 +120,13 @@ Point 1 applies to Mistral only. Points 2 to 5 apply to every agent:
    * **Everyday Pipeline Work & Scripting:** Use **Mistral Medium / Devstral** (Vibe default) for Python CLI parsers, Blender batch scripts, and scoped single-component C++ implementations.
    * **Fast Triage & Schema Checks:** Delegate log inspection, regex checks, and JSON/XML schema validation to **Mistral Small** or lightweight TOML subagents (`agent_type = "subagent"` in `.vibe/agents/`).
 2. **Approval & Safety Guardrails:**
-   * Never execute destructive shell commands (`rm -rf`, overwriting `raw_data/`, or bulk deleting `staging/` caches) without explicit confirmation. Keep Vibe in `accept-edits` or `ask` mode and Antigravity in `plan` or `accept-edits` mode. Never use `--auto-approve`, `--yolo` or `--dangerously-skip-permissions`.
+   * Never execute destructive shell commands (`rm -rf`, overwriting `raw_data/`, or bulk deleting `staging/` caches) without explicit confirmation. Keep Vibe in `accept-edits` or `ask` mode and Antigravity in `plan` or `accept-edits` mode. Claude may use any mode that still checks permissions. Never use `--auto-approve`, `--yolo` or `--dangerously-skip-permissions`.
    * Do not read or dump binary `.pbo`, `.wrp`, `.p3d`, or `.paa` payloads directly into the LLM context window; inspect only extracted headers, schemas, or small XML/JSON slices.
 3. **Sandbox First:**
    * Never run an untested conversion or UE5 Editor spawn script against the full $225\text{ km}^2$ manifest. Always pass `--sandbox` or `--bbox` to test on the `1km_sandbox` dataset first.
 4. **Multiplayer Verification:**
    * Any C++ gameplay feature (Inventory, Movement, GAS, Loot pickup) must account for Dedicated Server replication and be verifiable under `Net PktLag=100` without item duplication or rubber-banding.
 5. **Build & Test Commands:**
-   * Python tests & schema validation: `uv run pytest tools/tests/` (or `pytest tools/tests/`)
-   * Headless Blender conversion test: `blender --background --python tools/02_blender_convert/convert_batch.py -- --sandbox`
+   * Python tests & schema validation: `cd tools && uv run pytest`
+   * Headless Blender conversion test (the script arrives with slice A3): `blender --background --python tools/02_blender_convert/convert_batch.py -- --sandbox`
    * UE5 C++ compilation: Use UnrealBuildTool (`ChernarusUE5Editor Win64 Development`) and ensure zero warnings on new modules before generating Editor Python bindings.

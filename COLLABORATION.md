@@ -7,8 +7,8 @@ boundary. Agents must not edit the same files concurrently or push directly to
 ## Roles and ownership
 
 - **Implementing agent:** owns one branch/PR and a narrowly defined scope.
-- **Reviewing agent:** reviews the diff, runs the relevant checks, and records
-  findings in the PR without changing the implementation unless asked.
+- **Reviewing agent:** reviews the diff, runs the relevant checks if it can, and
+  records findings in the PR without changing the implementation unless asked.
 - **Human approver:** decides when to merge, retarget, or enable automation.
 
 Record the branch, base PR, owned files, and dependencies in the PR. Include
@@ -25,6 +25,10 @@ Attribution convention:
 A branch belongs to one slice, not to an agent: cut a new one for each slice and
 delete it after the merge. Pass the author per commit with
 `git -c user.name=... -c user.email=...`; never edit Git config.
+
+When Claude commits another agent's work, the commit carries that agent's name
+and a `Co-Authored-By: Claude` line, and contains only that agent's changes.
+Anything Claude changes itself goes in a separate `[Claude]` commit.
 
 Do not rewrite or force-push another agent's branch.
 
@@ -45,17 +49,29 @@ The author of a PR never reviews it:
 | Mistral | Claude |
 | Antigravity | Claude |
 
+Claude commits and tests for Antigravity, and then also reviews it. If Claude had
+to change the code on such a branch, it says so in the review, and the human
+looks at those commits.
+
 Every review is posted as a comment on its PR, so the record is on GitHub and
 not in one agent's chat. The comment names the reviewer, the reviewed commit,
 each finding with its status, and what was not verified. Claude posts it for
-agents that run unattended. Posting a review needs no separate approval;
-pushing and merging still do.
+agents that run unattended, and includes the reviewer's full original text, so
+the author of a PR never decides alone what its review says.
+
+Posting a review needs no separate approval; pushing and merging still do. The
+repository is public, so first check the text for local paths, names, email
+addresses, keys, and content copied from game files. Counts are fine. If in
+doubt, ask the human.
 
 A review is advice. The reviewer checks each finding against the code before
 reporting it, and the author answers every finding: fixed, or why not. If they
 still disagree, the human decides.
 
 ## Workflow
+
+These steps are for an agent that can run commands. For an agent started
+unattended, Claude does every step that needs a command (see the next section).
 
 1. Fetch the latest remote state and branch from the intended base. Record the
    exact base commit before editing.
@@ -74,19 +90,33 @@ still disagree, the human decides.
    the old base branch is still the correct target.
 7. Enable auto-fix only on the PR actively being changed, not on both sides of a
    stacked pair. Auto-fix must run in the session of the agent that owns that
-   PR's branch, so a fix is never pushed into another agent's branch. Re-evaluate
-   it after retargeting.
+   PR's branch, so an automatic fix never lands in another agent's branch.
+   Re-evaluate it after retargeting.
 
 ## Running the agents from the command line
 
-Each agent works in its own worktree, next to the main clone. A worktree has no
-`raw_data/` or `staging/`, so game files stay out of the agent's working folder.
-Never start Mistral or Antigravity in the main clone.
+Use one worktree per slice or review, outside the main clone. Its `raw_data/` and
+`staging/` are empty, so game files stay out of the agent's working folder. This
+is not a barrier: an agent can still open a path it knows, so never put a path
+to game data in a prompt. Never start Mistral or Antigravity in the main clone.
+
+To implement a slice:
 
 ```bash
 git fetch origin
-git worktree add -b agy/<slice> ../chernarus-ue5-agy origin/main
-git worktree remove ../chernarus-ue5-agy     # after the branch is pushed
+git worktree add -b agy/<slice> ../chernarus-ue5-<slice> origin/main
+git worktree remove ../chernarus-ue5-<slice>     # after the branch is pushed
+```
+
+To review a PR, without a branch. Delete the diff afterwards, because Git does
+not remove a worktree that holds untracked files:
+
+```bash
+git fetch origin
+git worktree add --detach ../chernarus-ue5-review origin/<branch>
+git diff origin/<base>...origin/<branch> > ../chernarus-ue5-review/PR.diff
+rm ../chernarus-ue5-review/PR.diff
+git worktree remove ../chernarus-ue5-review
 ```
 
 Measured on 2027-01-01 (`vibe` 3.2.10, `agy` 1.6.7):
@@ -102,9 +132,11 @@ Measured on 2027-01-01 (`vibe` 3.2.10, `agy` 1.6.7):
 
 So every prompt must:
 
-- name the files to read, including the brief and `COLLABORATION.md`;
+- name the files to read: `AGENTS.md`, `COLLABORATION.md`, `docs/WORKPLAN.md` and
+  the brief;
 - say that shell commands will be refused, and not depend on them;
-- for a review, supply the diff as a file in the worktree.
+- for a review, supply the diff as a file in the worktree, and name the PR, the
+  base and the commit being reviewed.
 
 Neither agent can run tests, commit or push this way. Claude runs the tests,
 commits under the agent's name on the agent's branch, and pushes only when the
@@ -112,8 +144,8 @@ human asks.
 
 ## Briefs
 
-Claude writes one brief per slice in `docs/briefs/`. Agents cannot see the real
-data, so a brief must give them what the data would have shown:
+Claude writes one brief per slice in `docs/briefs/`. Agents are not given the
+real data, so a brief must give them what the data would have shown:
 
 - state the notation, for example which XML names are attributes;
 - list the real value ranges and every exception (repeats, blanks, odd casing);
