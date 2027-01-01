@@ -1,9 +1,10 @@
 # Brief A2: CLE parsers (for Mistral Vibe)
 
-Read first: `COLLABORATION.md`, `docs/WORKPLAN.md`, `AGENTS.md` sections 3, 4
+Read first: `COLLABORATION.md`, `docs/WORKPLAN.md`, `AGENTS.md` sections 1, 3, 4
 and 6.
 
-- **Branch:** `vibe/cle-parsers-dbc11f`, stacked on `claude/a2-brief`.
+- **Branch:** `vibe/cle-parsers-dbc11f`, stacked on `claude/a2-brief` (PR 14),
+  which starts from `main` at `7f7d6b8`.
 - **PR title:** `[Vibe] CLE parsers: loot types, building groups, instances`
 - **Do not** push, merge, force-push or edit Git config.
 - **Game data:** the real XML is not in your checkout, on purpose. It must not
@@ -19,7 +20,8 @@ You may create or edit:
 
 - `tools/04_cle_parser/**` (remove its `.gitkeep`)
 - `tools/schemas/loot_types.schema.json`, `loot_groups.schema.json`,
-  `loot_instances.schema.json`, `cle_manifest.schema.json`
+  `loot_instances.schema.json`, `cle_manifest.schema.json`,
+  `classname_model_map.schema.json`
 - `tools/tests/test_cle_parser.py`
 
 You must not edit `tools/01_extract/**`, `tools/03_coord_transform/**`,
@@ -86,23 +88,53 @@ Things the real data does that a careless parser gets wrong:
 7. Point `flags` is an integer bitmask, not a 0/1 switch (446 points use `32`).
    Accept any non-negative integer.
 8. `defaults` attributes are free text: `enabled` is a word such as `yes`, `de`
-   is a name. Keep all of them as raw strings and do not interpret them.
-9. `lootmax` is always a non-negative integer. Output integers, not floats.
+   is a name. Keep all of them, `lootmax` included, as raw strings and do not
+   interpret them. An absent attribute is `null`.
+9. `lootmax` on a `group` or `container` is always a non-negative integer.
+   Output integers, not floats.
 10. Two kinds of repeated name are legal: `default` entries (several share one
     name; each is a separate entry) and a `category` listed twice in one
     container. Keep both as written, in file order, and count the surplus
     container categories as `repeated_container_categories`. Every other
-    duplicate name is still an error.
+    duplicate name **within the same parent** is an error, ignoring letter case
+    (this includes two types). The same usage or value may appear under several
+    `user` aliases, and several proxies may share a `type`.
+11. `dechance` is not limited to 1: the largest real value is `1.3`.
+12. Except for `quantmin`/`quantmax` of `-1`, these are never negative:
+    `nominal`, `lifetime`, `restock`, `min`, `quantmin`, `quantmax`, `cost`,
+    `range`, `height`, `dechance`. A negative value is an error. Positions and
+    angles may be negative.
+13. Numbers are plain decimals with an optional sign and exponent. Python's
+    `float()` and `int()` also accept forms such as `1_5`; reject those.
 
 Anything else unexpected (missing required element, non-integer, wrong vector
-length, non-finite number, a type flag other than `0`/`1`, duplicate name) is an error that
-names the file and the element. Never skip a record silently.
+length, non-finite number, a type flag other than `0`/`1`, duplicate name) is an
+error. Never skip a record silently.
+
+**An error must let a person find the record.** Name the file, the record and
+the field, and include the bad value:
+
+- types: the type name, for example
+  `types.xml: type 'TestCrate': nominal: expected an integer, got 'five'`;
+- groups: the group, then the container name and the zero-based point or proxy
+  index;
+- instances: the zero-based file index (the `mapgroup_` number) and the name;
+- a record with no usable name: its zero-based index among its siblings.
 
 ## Outputs
 
 Everything stays in **DayZ units** (meters, degrees, raw axes). The first two
-are top-level JSON arrays with a `Name` key, because that is what the UE
-DataTable importer reads. Field names are a contract with the C++ row structs.
+are top-level JSON arrays with a `Name` key. Field names are a contract with the
+C++ row structs.
+
+Only `loot_types.json` is meant for the built-in UE DataTable importer.
+`loot_groups.json` will be read by our own loader in slice B5, for two reasons:
+
+- `null` and `0` mean different things and the real file has both (16
+  containers have `lootmax="0"`, 217 have none). A plain `int32` cannot hold
+  that difference.
+- `Position` and `Rpy` are arrays of three raw DayZ numbers, `[x, y, z]` and
+  `[a, b, c]`, not UE vectors or rotators.
 
 - `loot_types.json`, one row per type: `Name`, `Nominal`, `Min`, `Lifetime`,
   `Restock`, `QuantMin`, `QuantMax`, `Cost`, `bCountInCargo`,
@@ -119,6 +151,9 @@ DataTable importer reads. Field names are a contract with the C++ row structs.
 - `cle_manifest.json`: `schema_version: 1`, tile, bbox, SHA-256 of every input,
   file name and row count of every output, the limits and their user aliases,
   the raw `defaults` entries, and the statistics listed below.
+  `cle_manifest.schema.json` is the reference for its exact field names.
+- `classname_model_map.json` (from `verify-instances`): one flat object,
+  `{group name: model path}`, without unmatched groups.
 
 Validate every output with pydantic before writing, and ship a matching JSON
 schema. The schemas set `additionalProperties: false`.
@@ -134,22 +169,37 @@ schema. The schemas set `additionalProperties: false`.
 
 - The bbox filters **instances only**, as `minX minZ maxX maxZ` on `pos[0]` and
   `pos[2]`. Use `tiles.resolve_tile`, and the same edge rule as
-  `pipeline.in_bbox`.
+  `pipeline.in_bbox`. An inverted or non-finite bbox is an error.
+- `resolve_tile` adds `_ue5` when neither `--tile` nor `--sandbox` is given.
+  That is wrong here, because the output is in DayZ units. In that case the tile
+  label is the source folder name, plus `_bbox` when `--bbox` is given.
 - Parse and validate all files before writing any.
 - Cache on the hashes of all inputs plus the tile, bbox and schema version. A
-  cached run must also check that its outputs still exist. `--force` ignores
-  the cache. `--dry-run` writes nothing, not even the cache or folder.
+  cached run must also check that its outputs exist and are unchanged, by hash.
+  `--force` ignores the cache. `--dry-run` writes nothing, not even the cache or
+  folder, but fails wherever the real run would refuse the folder.
+- The cache file is `.cle_cache.json`, inside the output folder. Write it as a
+  marker before the first output.
 - Refuse to write into a non-empty folder that this tool did not create.
   A folder with this tool's cache file is its own: changed, missing or
   half-written outputs and an older schema version are a cache miss, so the
   next run rebuilds them. An interrupted run must never need manual cleanup.
-- Print a JSON report with: types, groups, containers, points, proxies,
-  instances in and out, `types_min_above_nominal`, `containers_without_points`,
-  `case_corrected_instances`, `instances_without_group`,
-  `unused_groups` (no instance in the whole map, before filtering),
-  `heading_mismatches`, `repeated_container_categories`, `undefined_limits` (names used in `types.xml` or
-  `mapgroupproto.xml` but absent from the limits files) and
-  `proxy_types_not_in_types`.
+- Other files in an owned folder, such as `classname_model_map.json`, do not
+  block a run. Never change or delete them.
+- Print a JSON report with the statistics. All of them describe the whole map,
+  before the bbox filter, except instances out: types, groups, containers,
+  points, proxies, defaults, instances in and out, `types_min_above_nominal`,
+  `containers_without_points`, `case_corrected_instances`,
+  `instances_without_group`,
+  `unused_groups`, `heading_mismatches` (the shortest difference around the
+  circle, so 359.995 and 0.005 agree), `repeated_container_categories`,
+  `undefined_limits` and `proxy_types_not_in_types`. The last two are sorted
+  lists of names; the others are counts.
+- `undefined_limits` holds names used in `types.xml` or `mapgroupproto.xml` that
+  neither limits file defines. A `user` alias name counts as defined. Compare
+  limits and proxy types with exact letter case.
+- Every bad input, including a malformed tiles file or an unknown XML encoding,
+  prints one error line and exits with code 2, never a traceback.
 
 ### `verify-instances`
 
@@ -162,26 +212,44 @@ group name belongs to:
 
 1. Stream placements with `RawManifestReader`. Index the **instances** in a
    horizontal (X, Z) grid, not the placements; there can be 3 million of them.
-2. For each instance, collect the distinct models within the radius. Each
-   instance gives one vote to each of those models for its group.
+2. For each instance, collect the distinct models within the radius: horizontal
+   (X, Z) distance, edge included. Each instance gives one vote to each of those
+   models for its group, however many objects of that model are nearby.
+   Model paths that differ only in letter case are one model; output the
+   spelling that comes first in the placements file.
 3. A group's model is the one with the most votes. Break ties by smaller mean
-   distance, then by name.
+   distance over all nearby objects of that model, then by name.
 4. An instance is verified when its group's model is among its candidates.
 
 Report instances, verified, match ratio, unmatched groups, ties, groups with a
 single instance (weak evidence), and min/median/max of `placement Y - instance
 Y` for verified pairs. Report the vertical offset; do not filter on it. Below
-`--min-match`, or with zero instances, exit with code 1 and do not write the
-map.
+`--min-match`, or with zero instances, print the report, exit with code 1 and do
+not write the map. `--radius` must be above 0 and `--min-match` between 0 and 1.
+
+**Never overwrite an input.** Before reading anything, and also with
+`--dry-run`, refuse an `--output` that is the same file as `--instances` or
+`--placements` (compare resolved paths, and use `samefile` so links count). Also
+refuse any existing file that is not a model map, meaning a flat JSON object
+with only string values. Exit with code 2 and leave the file as it was.
+
+This command has no cache and no `--force`: it is one short pass, and its
+placements input may be very large.
 
 ## Tests
 
 Small synthetic XML in `tmp_path`. Cover: each numbered point above, each error
-case, bbox filtering with stable ids, dry run writes nothing, cache hit, cache
-miss after an input changes, foreign folder refused, JSON schema validation of
-all four outputs, and for `verify-instances`: a full match, a neighbour object
-inside the radius that loses the vote, a tie, and a failure below the
-threshold.
+case (check that the message identifies the record), bbox filtering with stable
+ids, tile labels, dry run writes nothing, cache hit, `--force`, cache miss after
+an input or output changes and after an older schema version, foreign folder
+refused (also with `--dry-run`), an extra file in an owned folder left alone,
+heading differences across 0/360, and JSON schema validation of all outputs.
+
+For `verify-instances`: a full match, a neighbour object inside the radius that
+loses the vote, several objects of one model giving one vote, model paths in
+mixed letter case, ties by distance and by name, an unmatched group, a vertical
+offset that is reported but not filtered, zero instances, a failure below the
+threshold, dry run writes nothing, and each refused `--output`.
 
 ## Acceptance (Claude runs these)
 
