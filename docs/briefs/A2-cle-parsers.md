@@ -35,7 +35,12 @@ them; do not copy them.
 
 ## Input structure
 
-Default source folder: `raw_data/cle/chernarusplus/`.
+Default source folder: `raw_data/cle/chernarusplus/`, resolved from the
+repository root, not the current directory (same for `staging/cle`).
+
+**Notation:** names in `[...]` are XML **attributes**; `>` is a child element.
+For example `<flags count_in_cargo="0" crafted="1" .../>` is one empty element
+with six attributes.
 
 ```
 db/types.xml
@@ -78,9 +83,14 @@ Things the real data does that a careless parser gets wrong:
    correct them.
 5. 16 containers have no points. Keep them.
 6. A missing `lootmax`, `dechance` or point `flags` is `null`, never `0`.
+7. Point `flags` is an integer bitmask, not a 0/1 switch (446 points use `32`).
+   Accept any non-negative integer.
+8. `defaults` attributes are free text: `enabled` is a word such as `yes`, `de`
+   is a name. Keep all of them as raw strings and do not interpret them.
+9. `lootmax` is always a non-negative integer. Output integers, not floats.
 
 Anything else unexpected (missing required element, non-integer, wrong vector
-length, non-finite number, unknown flag value, duplicate name) is an error that
+length, non-finite number, a type flag other than `0`/`1`, duplicate name) is an error that
 names the file and the element. Never skip a record silently.
 
 ## Outputs
@@ -125,6 +135,9 @@ schema. The schemas set `additionalProperties: false`.
   cached run must also check that its outputs still exist. `--force` ignores
   the cache. `--dry-run` writes nothing, not even the cache or folder.
 - Refuse to write into a non-empty folder that this tool did not create.
+  A folder with this tool's cache file is its own: changed, missing or
+  half-written outputs and an older schema version are a cache miss, so the
+  next run rebuilds them. An interrupted run must never need manual cleanup.
 - Print a JSON report with: types, groups, containers, points, proxies,
   instances in and out, `types_min_above_nominal`, `containers_without_points`,
   `case_corrected_instances`, `instances_without_group`,
@@ -137,7 +150,7 @@ schema. The schemas set `additionalProperties: false`.
 
 `--instances loot_instances.json`, `--placements RAW.json` (the raw dump from
 `wrp-placements`, in DayZ meters), `--output classname_model_map.json`,
-`--radius` (default `0.5`), `--min-match` (default `0.95`), `--dry-run`.
+`--radius` (default `0.05`), `--min-match` (default `0.95`), `--dry-run`.
 
 Checks that loot instances sit on real WRP objects and learns which model each
 group name belongs to:
@@ -182,7 +195,10 @@ threshold.
 | `heading_mismatches` | 0 |
 | `undefined_limits` / `proxy_types_not_in_types` | 0 / 0 |
 
-3. `verify-instances` on the Cherno tile, once a WRP dump is available.
+3. `verify-instances` on the Cherno tile: 629 of 629 verified, 126 groups, 37
+   with a single instance, vertical offset 0. An independent check got this at
+   every radius from 0.01 m to 1 m; at 0.5 m two instances also picked up a
+   neighbouring model, which is why the default is 0.05 m.
 
 ## Stop and ask when
 
