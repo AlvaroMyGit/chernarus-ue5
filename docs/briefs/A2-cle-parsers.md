@@ -88,6 +88,11 @@ Things the real data does that a careless parser gets wrong:
 8. `defaults` attributes are free text: `enabled` is a word such as `yes`, `de`
    is a name. Keep all of them as raw strings and do not interpret them.
 9. `lootmax` is always a non-negative integer. Output integers, not floats.
+10. Two kinds of repeated name are legal: `default` entries (several share one
+    name; each is a separate entry) and a `category` listed twice in one
+    container. Keep both as written, in file order, and count the surplus
+    container categories as `repeated_container_categories`. Every other
+    duplicate name is still an error.
 
 Anything else unexpected (missing required element, non-integer, wrong vector
 length, non-finite number, a type flag other than `0`/`1`, duplicate name) is an error that
@@ -142,7 +147,7 @@ schema. The schemas set `additionalProperties: false`.
   instances in and out, `types_min_above_nominal`, `containers_without_points`,
   `case_corrected_instances`, `instances_without_group`,
   `unused_groups` (no instance in the whole map, before filtering),
-  `heading_mismatches`, `undefined_limits` (names used in `types.xml` or
+  `heading_mismatches`, `repeated_container_categories`, `undefined_limits` (names used in `types.xml` or
   `mapgroupproto.xml` but absent from the limits files) and
   `proxy_types_not_in_types`.
 
@@ -193,6 +198,7 @@ threshold.
 | `case_corrected_instances` | 148 |
 | `instances_without_group` / `unused_groups` | 0 / 167 |
 | `heading_mismatches` | 0 |
+| `repeated_container_categories` / `defaults` entries | 1 / 10 |
 | `undefined_limits` / `proxy_types_not_in_types` | 0 / 0 |
 
 3. `verify-instances` on the Cherno tile: 629 of 629 verified, 126 groups, 37
