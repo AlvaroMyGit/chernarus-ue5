@@ -45,6 +45,12 @@ The author of a PR never reviews it:
 | Mistral | Claude |
 | Antigravity | Claude |
 
+Every review is posted as a comment on its PR, so the record is on GitHub and
+not in one agent's chat. The comment names the reviewer, the reviewed commit,
+each finding with its status, and what was not verified. Claude posts it for
+agents that run unattended. Posting a review needs no separate approval;
+pushing and merging still do.
+
 A review is advice. The reviewer checks each finding against the code before
 reporting it, and the author answers every finding: fixed, or why not. If they
 still disagree, the human decides.

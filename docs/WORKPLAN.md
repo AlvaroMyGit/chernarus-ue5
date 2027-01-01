@@ -102,7 +102,7 @@ Replication and anything multi-module stays with Claude.
 
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
-| C1 | Review PR 13 (B2) | none, read-only | independent review of the Landscape import; findings go to the PR once the human agrees | wip |
+| C1 | Review PR 13 (B2) | none, read-only | independent review of the Landscape import; 8 findings, all confirmed. Still open: post the review on the PR, build and re-run on Windows | wip |
 | C2 | Repository safeguards | `agy/repo-safeguards` | the repository items under "To do" below; brief still to write | todo |
 
 Antigravity also reviews every later Claude PR. Those reviews need no branch.
