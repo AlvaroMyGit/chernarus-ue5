@@ -9,7 +9,7 @@ where the launcher sets ``sys.argv`` (``-ExecCmds`` splits on commas and cannot 
 spaces) and runs this file. Arguments:
 
     mosaic_png          the mosaic written by ``tools/06_ground/ground_cli.py mosaic`` (for
-                        example ground_color_16384.png); it covers the whole island, north at the top
+                        example ground_color_8192.png); it covers the whole island, north at the top
     --level PATH        level to change and save (default: the level that is open)
     --texture-path P    where the texture goes (default /Game/Maps/Ground/T_GroundColor)
     --material-path P   where the material goes (default /Game/Maps/Ground/M_ChernarusGround)
@@ -126,10 +126,12 @@ def build_material(asset_path, texture, extent_m):
 
     extent_cm = extent_m * 100.0
     position = _node(material, unreal.MaterialExpressionWorldPosition, -1400, 0)
+    # A component mask keeps R and G by default, so every channel is set on purpose: x is X alone, y is Y alone.
     x = _node(material, unreal.MaterialExpressionComponentMask, -1150, -100)
-    x.set_editor_property("r", True)
     y = _node(material, unreal.MaterialExpressionComponentMask, -1150, 100)
-    y.set_editor_property("g", True)
+    for node, keep in ((x, "r"), (y, "g")):
+        for channel in "rgba":
+            node.set_editor_property(channel, channel == keep)
     mel.connect_material_expressions(position, "", x, "")
     mel.connect_material_expressions(position, "", y, "")
 
@@ -158,6 +160,8 @@ def build_material(asset_path, texture, extent_m):
     mel.connect_material_property(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
 
     mel.recompile_material(material)
+    errors = mel.get_statistics(material)
+    log("material statistics: %s" % (errors,))
     unreal.EditorAssetLibrary.save_loaded_asset(material)
     log("created material %s" % asset_path)
     return material
