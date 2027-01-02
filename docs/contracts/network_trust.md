@@ -1,8 +1,9 @@
 # Contract: who a player is and what the server trusts (networking)
 
-Status: **proposed**, not yet decided by the owner. Nothing below is implemented: the project has no
+Status: the identity model (guest / per-session) was **decided by the repository owner on 2027-01-02**. The
+Server RPC rules are the working rule for new code. Nothing below is implemented: the project has no
 networking code yet, so this sets the rule before the first Server RPC is written.
-Owner: Claude. Decision on the identity model: the repository owner.
+Owner: Claude.
 Tracks issues 54 (identity model), 55 (enforce identity) and 56 (Server RPC validation).
 
 ## Trust boundary
@@ -13,7 +14,7 @@ Tracks issues 54 (identity model), 55 (enforce identity) and 56 (Server RPC vali
   identity, name, account id, position, item id or stat a client puts in a request is a claim to check,
   never a fact.
 
-## Identity model (proposed for the first playable multiplayer build)
+## Identity model (decided for the first playable multiplayer build)
 
 **Guest / per-session identity.** No project-managed accounts, passwords or tokens.
 

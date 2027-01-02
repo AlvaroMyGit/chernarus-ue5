@@ -58,7 +58,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 ### Unreal Engine 5 C++ (`Source/`)
 
 * **Standard:** Unreal C++20 conventions (`UCLASS`, `UPROPERTY`, `UFUNCTION`, PascalCase, `F`/`U`/`A`/`E` prefixes).
-* **Network Authority:** Every gameplay mechanic assumes a **Dedicated Server** topology. Clients send input/intent via Server RPCs; Server validates weight, grid bounds, line-of-sight, and state transitions. Identity comes from the server-owned connection, never from a client-supplied id; every Server RPC validates caller, state, bounds and parameters and changes nothing on failure (contract: `docs/contracts/network_trust.md`, proposed).
+* **Network Authority:** Every gameplay mechanic assumes a **Dedicated Server** topology. Clients send input/intent via Server RPCs; Server validates weight, grid bounds, line-of-sight, and state transitions. Identity comes from the server-owned connection, never from a client-supplied id; every Server RPC validates caller, state, bounds and parameters and changes nothing on failure (contract: `docs/contracts/network_trust.md`).
 * **Performance Budgets:** With a $15{,}360\text{ m} \times 15{,}360\text{ m}$ world, **never** spawn persistent `AActor` instances across the whole map at BeginPlay. Use World Partition streaming, Hierarchical Instanced Static Meshes (HISM) / Packed Level Actors (PLA), PCG for vegetation, and virtualized C++ data arrays for unloaded loot.
 
 ## 4. Coordinate & Math Specifications (DayZ $\rightarrow$ UE5)
