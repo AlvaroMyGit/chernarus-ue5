@@ -1,0 +1,9 @@
+# Allowlist for tools/hooks/check_game_files.py
+#
+# One repository-relative path per line, using forward slashes.
+# Lines starting with "#" and blank lines are ignored.
+# Matching is exact and case-sensitive.
+#
+# Allowlisting skips only the .xml extension rule (rule 3) and the 2 MiB size
+# rule (rule 4). Game extensions (rule 1), raw_data/ or staging/ paths
+# (rule 2), and game-format file signatures (rule 5) can never be allowlisted.

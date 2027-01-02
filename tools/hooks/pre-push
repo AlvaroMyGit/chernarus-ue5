@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(git rev-parse --show-toplevel) || {
+  echo "error: could not determine repository root" >&2
+  exit 1
+}
+cd "$repo_root"
+
+checker="tools/hooks/check_game_files.py"
+if [ ! -f "$checker" ]; then
+  echo "error: missing $checker" >&2
+  exit 1
+fi
+
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --project tools python "$checker" --pre-push
+elif command -v python3 >/dev/null 2>&1; then
+  exec python3 "$checker" --pre-push
+else
+  echo "error: neither 'uv' nor 'python3' was found on PATH; cannot run game-file check" >&2
+  exit 1
+fi
