@@ -175,8 +175,10 @@ class FakeWorld:
     """Records what the script does to the project."""
 
     def __init__(self, existing=()):
-        self.assets = {path: FakeAsset(path) for path in existing}
+        # the Cutout and Blend masters are two sided, the Opaque one is not (as built in step 1)
+        self.assets = {path: FakeAsset(path, properties={"two_sided": "Opaque" not in path}) for path in existing}
         self.calls = []
+        self.logs = []
         world = self
 
         class Library:
@@ -224,6 +226,18 @@ class FakeWorld:
                 instance.vectors[name] = value
 
             @staticmethod
+            def get_material_instance_texture_parameter_value(instance, name):
+                return instance.textures.get(name)
+
+            @staticmethod
+            def get_material_instance_scalar_parameter_value(instance, name):
+                return instance.scalars.get(name, 0.0)
+
+            @staticmethod
+            def get_material_instance_vector_parameter_value(instance, name):
+                return instance.vectors.get(name)
+
+            @staticmethod
             def clear_all_material_instance_parameters(instance):
                 world.calls.append(("clear", instance.path))
                 instance.scalars.clear()
@@ -248,7 +262,7 @@ class FakeWorld:
             LinearColor=lambda *channels: SimpleNamespace(r=channels[0], g=channels[1], b=channels[2], a=channels[3]),
             TextureCompressionSettings=SimpleNamespace(TC_DEFAULT="default", TC_NORMALMAP="normalmap", TC_MASKS="masks"),
             load_asset=lambda path: world.assets.get(path),
-            log=lambda message: None,
+            log=lambda message: world.logs.append(message),
         )
 
     def verbs(self, *names):
@@ -434,8 +448,8 @@ class FakeMesh(FakeAsset):
         return SimpleNamespace(box_extent=self.extent)
 
 
-def mesh_world(world, monkeypatch, script, slot_counts, existing=()):
-    fake = world(existing=["/Game/Materials/Instances/MI_a", "/Game/Materials/Instances/MI_b", *existing])
+def mesh_world(world, monkeypatch, script, slot_counts, existing=(), instances=True):
+    fake = world(existing=[*(list(KEYS.values()) if instances else []), *existing])
     tools = script["unreal"].AssetToolsHelpers.get_asset_tools()
     original = tools.import_asset_tasks
 
@@ -443,7 +457,7 @@ def mesh_world(world, monkeypatch, script, slot_counts, existing=()):
         for task in tasks:
             path = task.props["destination_path"] + "/" + task.props["destination_name"]
             fake.calls.append(("import", path))
-            fake.assets[path] = FakeMesh(path, slot_counts[path])
+            fake.assets[path] = FakeMesh(path, slot_counts[path]) if path in slot_counts else FakeAsset(path)
 
     monkeypatch.setattr(tools, "import_asset_tasks", import_meshes)
     monkeypatch.setattr(script["unreal"], "FbxImportUI", lambda: FakeAsset("ui", properties={
@@ -531,3 +545,57 @@ def test_dry_run_checks_fbx_files_and_plan_keys(script, world, tmp_path):
                                         plan_meshes(), tmp_path, {"k1": "x"})
     assert any("missing FBX" in p for p in problems) and any("slot material k2 is not in the plan" in p for p in problems)
     assert not fake.verbs("import", "create", "delete", "save")
+
+
+def test_parse_args_reads_fbx_root_with_a_plan(script):
+    options = script["parse_args"](["--plan", "p.json", "--png-root", "out", "--fbx-root", "fbx", "--limit", "3"])
+    assert options["fbx_root"] == "fbx" and options["limit"] == 3 and options["masters"] is False
+
+
+def test_mesh_options_turn_lightmap_uvs_off(script, world):
+    world()
+    script["unreal"].FbxImportUI = lambda: FakeAsset("ui", properties={"static_mesh_import_data": FakeAsset("data")})
+    data = script["mesh_import_options"]().props["static_mesh_import_data"]
+    assert data.props["generate_lightmap_u_vs"] is False
+
+
+def test_import_and_check_meshes_report_a_failed_import_and_an_unassigned_slot(script, world, monkeypatch, tmp_path):
+    write_fbx(tmp_path, plan_meshes()[1:])
+    fake, _ = mesh_world(world, monkeypatch, script, COUNTS)
+    monkeypatch.setattr(script["unreal"].AssetToolsHelpers.get_asset_tools(), "import_asset_tasks", lambda tasks: None)
+    imported, _, _, problems = script["import_meshes"](plan_meshes()[1:], tmp_path, KEYS, replace=False)
+    assert imported == 0 and any("import failed" in p for p in problems)
+    assert any("is missing" in p for p in script["check_meshes"](plan_meshes()[1:], KEYS))
+    fake.assets["/Game/Meshes/dz/a/rock"] = FakeMesh("/Game/Meshes/dz/a/rock", 1)  # imported, nothing assigned
+    assert any("does not read back" in p for p in script["check_meshes"](plan_meshes()[1:], KEYS))
+
+
+def write_plan_file(tmp_path):
+    import json
+
+    plan = plan_dict(meshes=[
+        {"model": "m", "fbx": "fbx/dz/a/house.fbx", "asset_path": "/Game/Meshes/dz/a/house", "slots": ["k1", None, "k2"]}])
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    return path
+
+
+def test_main_with_fbx_root_runs_the_three_steps_and_the_dry_run_writes_nothing(script, world, monkeypatch, tmp_path):
+    plan_path = write_plan_file(tmp_path)
+    (tmp_path / "textures").mkdir()
+    for name in ("a_bc", "b_n", "c_orm"):
+        (tmp_path / "textures" / (name + ".png")).write_bytes(b"png")
+    write_fbx(tmp_path, [{"fbx": "fbx/dz/a/house.fbx"}])
+    args = ["--plan", str(plan_path), "--png-root", str(tmp_path), "--fbx-root", str(tmp_path)]
+
+    fake, _ = mesh_world(world, monkeypatch, script, {"/Game/Meshes/dz/a/house": 3}, existing=MASTER_PATHS, instances=False)
+    script["main"](args + ["--dry-run"])
+    assert not fake.verbs("import", "create", "delete", "save")
+
+    try:
+        script["main"](args)
+    except SystemExit:
+        raise AssertionError("main failed: " + " | ".join(m for m in fake.logs if "PROBLEM" in m))
+    house = fake.assets["/Game/Meshes/dz/a/house"]
+    assert set(house.assigned) == {0, 2}
+    assert ("import", "/Game/Textures/a_bc") in fake.calls and ("create", "/Game/Materials/Instances/MI_a") in fake.calls
