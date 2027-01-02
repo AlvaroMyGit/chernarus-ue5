@@ -199,7 +199,7 @@ def build_material(asset_path, texture, extent_m):
     errors = mel.get_statistics(material)
     log("material statistics: %s" % (errors,))
     if not unreal.EditorAssetLibrary.save_loaded_asset(material):
-        raise RuntimeError("the material %s could not be saved" % material_path)
+        raise RuntimeError("the material %s could not be saved" % asset_path)
     log("created material %s" % asset_path)
     return material
 
