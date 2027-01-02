@@ -1,6 +1,7 @@
 #include "Character/ChernarusTestGameMode.h"
 
 #include "Character/ChernarusTestCharacter.h"
+#include "Engine/PlayerStartPIE.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
@@ -17,9 +18,21 @@ void AChernarusTestGameMode::RestartPlayer(AController* NewPlayer)
 		return;
 	}
 
-	// A player start in the level (including "Play from here") wins over the fallback point.
-	const UWorld* World = GetWorld();
-	if (World && TActorIterator<APlayerStart>(World))
+	// A player start in the level wins over the fallback point. The editor's own "Play from here"
+	// start (made at the viewport camera) only counts when asked for: the camera is often far from Cherno.
+	bool bHasStart = false;
+	if (const UWorld* World = GetWorld())
+	{
+		for (TActorIterator<APlayerStart> It(World); It; ++It)
+		{
+			if (bUseEditorPlayStart || !Cast<APlayerStartPIE>(*It))
+			{
+				bHasStart = true;
+				break;
+			}
+		}
+	}
+	if (bHasStart)
 	{
 		Super::RestartPlayer(NewPlayer);
 		return;
