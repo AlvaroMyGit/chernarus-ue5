@@ -80,7 +80,7 @@ output; no absolute paths, no timestamps):
   already uses a placeholder for them).
 - The real tile has 700 meshes, 1,031 materials, 1,282 distinct PNGs (579 `bc`,
   434 `n`, 269 `orm` packed maps exist; only the PNGs that materials refer to belong
-  in the plan). A slot can point to 95 models' worth of `no material`.
+  in the plan). 95 models have a `no material` slot.
 - Alpha: only `cutout` (112) and `blend` (2) exist; glass is currently `opaque`. That
   is a known gap for a later slice, not yours.
 
