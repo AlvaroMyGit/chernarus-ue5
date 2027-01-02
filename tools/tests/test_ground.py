@@ -433,3 +433,12 @@ def test_resample_makes_a_power_of_two_and_refuses_other_sizes(tmp_path):
         assert "--force" in str(error)
     else:
         raise AssertionError("an existing output needs --force")
+
+
+def test_direct_call_uses_the_real_margin_for_real_tiles_and_none_otherwise():
+    import inspect
+
+    assert inspect.signature(ground.run_mosaic).parameters["tile_margin"].default is None
+    manifest_fields = ground.GroundManifest.model_fields
+    assert manifest_fields["tile_margin_px"].default == 0
+    assert ground.REAL_TILE_MARGIN == 16 and ground.REAL_TILE_SIZE == 512

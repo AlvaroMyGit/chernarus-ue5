@@ -78,8 +78,8 @@ uv run python 06_ground/ground_cli.py mosaic \
 
 Mask tiles must convert to RGBA PNGs. `auto` is refused, and masks do not get a
 seam check because their channels are not assumed to be smooth across tiles.
-The outputs are `ground_mask_16384.png`, `ground_mask_8192.png` and
-`ground_mask_4096.png`, all RGBA. Box downscaling filters each channel
+The outputs are `ground_mask_15360.png`, `ground_mask_7680.png` and
+`ground_mask_3840.png`, all RGBA (see the tile margin below). Box downscaling filters each channel
 independently, with no premultiplication. The manifest has `kind: mask`,
 `channels: rgba_unmodified`, the requested orientation and no seam scores; it
 uses schema version 2. Satellite manifests retain version 1 and their existing
@@ -90,9 +90,15 @@ The real satellite grid is 32 x 32 tiles of 512 pixels, covering 480 m per tile
 (15,360 m in total). The real mask grid has the same dimensions. The large
 image is assembled tile by tile; only edge measurements are retained between
 satellite passes. The full-size PNG readback deliberately raises Pillow's
-image-pixel limit for that file and restores it afterwards. The RGBA 16,384 px
-image is about 1.07 GB (the RGB image is about 805 MB), so the same memory
+image-pixel limit for that file and restores it afterwards. The RGBA 15,360 px
+image is about 944 MB (the RGB image is about 708 MB), so the same memory
 budget applies and the decoded tiles are never all held at once.
+
+Every real tile repeats a 16 px margin of each neighbour on all four sides, so only its central 480 px
+are its own 480 m. `mosaic` cuts `--tile-margin` pixels (default 16 for 512 px tiles, otherwise 0) from
+every side before stitching; the mosaic is therefore 15,360 px (1 px per metre) and the manifest records
+`tile_margin_px`. `resample --input ... --output ... --size 8192` makes the power-of-two copy Unreal needs.
+Changing the margin (or the tile size) on an existing output directory is refused: use a new directory.
 
 Output filenames follow the actual dimensions when `--tile-size` and
 `--grid-size` are used for synthetic tests. `--dry-run` validates discovery and

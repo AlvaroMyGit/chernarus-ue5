@@ -204,6 +204,8 @@ class GroundManifest(ContractModel):
                     raise ValueError("mask mosaics do not have a seam check")
                 if self.channels != "rgba_unmodified" or self.schema_version != 2:
                     raise ValueError("mask manifests must declare unmodified RGBA channels")
+            if self.tile_size_px - 2 * self.tile_margin_px < 2:
+                raise ValueError("the tile margin leaves less than 2 pixels of each tile")
             if len(self.outputs) != 3 or self.failures:
                 raise ValueError("a successful mosaic needs three outputs and no failures")
             if any(entry.status != "ok" for entry in self.tiles):
@@ -861,10 +863,11 @@ def _check_full_mosaic(
     path: Path, expected_size: int, expected_mode: str = "RGB"
 ) -> None:
     old_limit = Image.MAX_IMAGE_PIXELS
-    # This is the only reopen of the full-size mosaic.  Its 268 million pixels
+    # This is the only reopen of the full-size mosaic.  Its 236 million pixels
+    # (15,360 squared)
     # exceed Pillow's default warning limit, so disable that limit for this file
     # deliberately and restore the process setting immediately afterwards.
-    # An RGBA mask is about 1.07 GB rather than the RGB satellite image's 805 MB.
+    # An RGBA mask is about 944 MB rather than the RGB satellite image's 708 MB.
     Image.MAX_IMAGE_PIXELS = None
     try:
         with Image.open(path) as image:
@@ -1103,14 +1106,17 @@ def run_mosaic(
     tile_size: int = REAL_TILE_SIZE,
     grid_size: int = REAL_GRID_SIZE,
     metres_per_tile: int = METRES_PER_TILE,
-    tile_margin: int = 0,
+    tile_margin: Optional[int] = None,
 ) -> dict[str, Any]:
     """Convert, check and assemble one complete ground tile grid.
 
     ``tile_margin`` pixels are cut from every side of every tile before stitching (the real tiles carry a
-    16 px margin copied from their neighbours, see REAL_TILE_MARGIN).
+    16 px margin copied from their neighbours, see REAL_TILE_MARGIN). None means the real margin for real
+    512 px tiles and 0 for any other tile size, so direct calls and the CLI agree.
     """
 
+    if tile_margin is None:
+        tile_margin = REAL_TILE_MARGIN if tile_size == REAL_TILE_SIZE else 0
     _validate_dimensions(tile_size, grid_size, metres_per_tile, tile_margin)
     make_manifest = functools.partial(_make_manifest, tile_margin=tile_margin)
     if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs <= 0:
@@ -1140,7 +1146,10 @@ def run_mosaic(
         or previous.metres_per_tile != metres_per_tile
         or previous.world_extent_m != grid_size * metres_per_tile
     ):
-        raise ValueError("existing ground manifest describes different inputs")
+        raise ValueError(
+            "existing ground manifest describes different inputs (kind, tile size, tile margin or grid): "
+            "write to a new output directory"
+        )
 
     cached = 0
     pending: list[Tile] = []
