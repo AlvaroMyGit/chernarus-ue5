@@ -388,7 +388,9 @@ def select_plan(plan, limit, with_meshes=False):
     Without a limit everything in the plan. With a limit and no meshes, the first `limit`
     materials and the textures they use (step 2). With meshes, the first `limit` meshes and
     only the materials and textures they use, so a slice is coherent (step 3)."""
-    meshes = plan["meshes"] if with_meshes else []
+    # A model whose name cannot become an asset name has no asset path (the plan lists it as a
+    # problem); it cannot be imported, so it is left out here instead of stopping the run.
+    meshes = [m for m in plan["meshes"] if m.get("asset_path")] if with_meshes else []
     materials = plan["materials"]
     textures = plan["textures"]
     if limit is not None:
@@ -804,6 +806,9 @@ def main(argv):
         log("plan: %d textures, %d materials, %d meshes (of %d, %d and %d)"
             % (len(textures), len(materials), len(meshes), len(plan["textures"]), len(plan["materials"]),
                len(plan["meshes"]) if with_meshes else 0))
+        unnamed = [m["model"] for m in plan["meshes"] if not m.get("asset_path")] if with_meshes else []
+        for model in unnamed:
+            log("skipped %s: no asset path (invalid asset name)" % model)
         if options["dry_run"]:
             problems = dry_run_report(textures, materials, options["png_root"], options["master_root"],
                                       options["replace"], meshes, options["fbx_root"], paths)

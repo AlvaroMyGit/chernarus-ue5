@@ -738,3 +738,34 @@ def test_main_warns_when_the_manifest_is_missing_or_empty(script, world, monkeyp
     script["main"](["--plan", str(plan_path), "--png-root", str(tmp_path), "--fbx-root", str(tmp_path)])
     assert any("no usable models_manifest.json" in m for m in fake.logs)
     assert set(fake.assets["/Game/Meshes/dz/a/house"].assigned) == {0, 2}  # the count check, as before
+
+
+def test_select_plan_leaves_out_meshes_without_an_asset_path(script):
+    plan = plan_dict()
+    plan["meshes"] = [{"model": "dz\\a\\bad.name.p3d", "asset_path": None, "fbx": "f.fbx", "slots": ["k1"]},
+                      {"model": "dz\\a\\x.p3d", "asset_path": "/Game/Meshes/x", "fbx": "g.fbx", "slots": ["k2"]}]
+    for limit in (None, 1, 5):
+        meshes = script["select_plan"](plan, limit, with_meshes=True)[2]
+        assert [m["asset_path"] for m in meshes] == ["/Game/Meshes/x"]
+
+
+def test_main_logs_and_skips_a_mesh_without_an_asset_path_and_still_passes(script, world, monkeypatch, tmp_path):
+    import json
+
+    plan = plan_dict(meshes=[
+        {"model": "dz\\a\\bad.name.p3d", "fbx": "fbx/dz/a/bad.name.fbx", "asset_path": None, "slots": ["k1"]},
+        {"model": "m", "fbx": "fbx/dz/a/house.fbx", "asset_path": "/Game/Meshes/dz/a/house", "slots": ["k1", None, "k2"]}])
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    (tmp_path / "textures").mkdir()
+    for name in ("a_bc", "b_n", "c_orm"):
+        (tmp_path / "textures" / (name + ".png")).write_bytes(b"png")
+    write_fbx(tmp_path, [{"fbx": "fbx/dz/a/house.fbx"}])  # no FBX for the unnamed one: it is never looked at
+    fake, _ = mesh_world(world, monkeypatch, script, {"/Game/Meshes/dz/a/house": 3}, existing=MASTER_PATHS, instances=False)
+    try:
+        script["main"](["--plan", str(plan_path), "--png-root", str(tmp_path), "--fbx-root", str(tmp_path)])
+    except SystemExit:
+        raise AssertionError("main failed: " + " | ".join(m for m in fake.logs if "PROBLEM" in m))
+    assert any("skipped dz\\a\\bad.name.p3d: no asset path" in m for m in fake.logs)
+    assert any("1 meshes (of" in m for m in fake.logs)
+    assert "/Game/Meshes/dz/a/house" in fake.assets
