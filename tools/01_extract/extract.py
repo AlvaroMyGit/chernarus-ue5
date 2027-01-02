@@ -288,7 +288,7 @@ def build_parser() -> argparse.ArgumentParser:
     placements.add_argument(
         "--exclude-group",
         action="append",
-        choices=("vegetation", "roads", "rocks", "structures", "other"),
+        choices=GROUPS,
         help="leave this census group out of the shards (repeatable; needs --shard-dir), "
         "for example --exclude-group vegetation",
     )
