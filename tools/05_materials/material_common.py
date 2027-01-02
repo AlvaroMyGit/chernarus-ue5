@@ -352,7 +352,7 @@ def safe_output_path(out_dir: Path, relative: str) -> Path:
         path.parent.resolve().relative_to(out_root)
     except ValueError as error:
         raise ValueError("output path escapes the output directory") from error
-    if path.is_symlink():
+    if path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path):
         raise ValueError("output path must not be a symlink")
     return path
 
