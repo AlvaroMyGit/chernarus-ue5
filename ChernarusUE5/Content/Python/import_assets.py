@@ -32,7 +32,11 @@ Step 1 ends by making a throw-away instance of each master, setting one paramete
 every kind and reading it back; the last log line is `RESULT PASS` or `RESULT FAIL`.
 """
 
+import struct
 import sys
+import tempfile
+import zlib
+from pathlib import Path
 
 import unreal
 
@@ -40,6 +44,7 @@ DEFAULT_MASTER_ROOT = "/Game/Materials/Masters"
 WHITE_TEXTURE = "/Engine/EngineResources/WhiteSquareTexture"
 FLAT_NORMAL_TEXTURE = "/Engine/EngineMaterials/DefaultNormal"
 MASK_CLIP_VALUE = 0.33
+DEFAULT_ORM_NAME = "T_Chernarus_DefaultORM"  # a 1 x 1 white mask texture, see ensure_default_orm()
 
 # name, blend mode (attribute of unreal.BlendMode), default for two sided
 MASTERS = (
@@ -129,7 +134,47 @@ def _mask(material, source, channel, x, y):
     return node
 
 
-def build_master(folder, name, blend_mode_name, two_sided):
+def white_pixel_png():
+    """A valid 1 x 1 white RGB PNG, so that the default mask texture needs no file from anywhere."""
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff")) + chunk(b"IEND", b""))
+
+
+def ensure_default_orm(root, replace):
+    """The texture an ORM slot shows when an instance uses a constant instead.
+
+    The engine's white texture is sRGB colour data, and a Masks sampler warns about it, so
+    the masters get their own linear white texture (sRGB off, Masks compression).
+    """
+    path = "%s/%s" % (root, DEFAULT_ORM_NAME)
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        if not replace:
+            return path
+        unreal.EditorAssetLibrary.delete_asset(path)
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / (DEFAULT_ORM_NAME + ".png")
+        source.write_bytes(white_pixel_png())
+        task = unreal.AssetImportTask()
+        task.set_editor_property("filename", str(source))
+        task.set_editor_property("destination_path", root)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("save", False)
+        task.set_editor_property("replace_existing", True)
+        unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    texture = unreal.load_asset(path)
+    if texture is None:
+        raise RuntimeError("could not create %s" % path)
+    texture.set_editor_property("srgb", False)
+    texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
+    unreal.EditorAssetLibrary.save_asset(path)
+    log("created default mask texture %s" % path)
+    return path
+
+
+def build_master(folder, name, blend_mode_name, two_sided, orm_default):
     """One master material with the graph described in the module docstring."""
     mel = unreal.MaterialEditingLibrary
     path = "%s/%s" % (folder, name)
@@ -170,7 +215,7 @@ def build_master(folder, name, blend_mode_name, two_sided):
     mel.connect_material_property(normal, "", unreal.MaterialProperty.MP_NORMAL)
 
     # ORM: red ambient occlusion, green roughness, blue metallic
-    orm_tex = _texture(material, "ORMTex", WHITE_TEXTURE,
+    orm_tex = _texture(material, "ORMTex", orm_default,
                        unreal.MaterialSamplerType.SAMPLERTYPE_MASKS, -1300, 800)
     orm_const = _vector(material, "ORMConst", VECTOR_PARAMETERS["ORMConst"], -1300, 1050)
     orm_use = _scalar(material, "UseORMTex", 0.0, -1300, 1200)
@@ -195,7 +240,8 @@ def build_masters(root, replace):
             if not replace:
                 raise SystemExit("%s already exists; pass --replace to rebuild it" % path)
             unreal.EditorAssetLibrary.delete_asset(path)
-    return [build_master(folder, name, mode, two_sided) for name, mode, two_sided in MASTERS]
+    orm_default = ensure_default_orm(folder, replace)
+    return [build_master(folder, name, mode, two_sided, orm_default) for name, mode, two_sided in MASTERS]
 
 
 def check_master(root, name, blend_mode_name, two_sided):
