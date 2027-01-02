@@ -27,6 +27,7 @@
     "schema_version": { "type": "integer", "enum": [1, 2] },
     "kind": { "type": "string", "enum": ["satellite", "mask"] },
     "tile_size_px": { "type": "integer", "minimum": 2 },
+    "tile_margin_px": { "type": "integer", "minimum": 0 },
     "tile_grid": {
       "type": "array",
       "items": { "type": "integer", "minimum": 1 },

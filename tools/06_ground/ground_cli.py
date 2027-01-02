@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ground import DEFAULT_MAX_SEAM_RATIO, run_mosaic
+from ground import DEFAULT_MAX_SEAM_RATIO, REAL_TILE_MARGIN, REAL_TILE_SIZE, run_mosaic, run_resample
 from ground_cells import run_cells
 from ground_layers import run_layers
 
@@ -44,6 +44,10 @@ def _cells_command(args: argparse.Namespace) -> dict:
     )
 
 
+def _resample_command(args: argparse.Namespace) -> dict:
+    return run_resample(args.input, args.output, args.size, force=args.force)
+
+
 def _mosaic_command(args: argparse.Namespace) -> dict:
     return run_mosaic(
         layers_dir=args.layers_dir,
@@ -58,6 +62,11 @@ def _mosaic_command(args: argparse.Namespace) -> dict:
         tile_size=args.tile_size,
         grid_size=args.grid_size,
         metres_per_tile=args.metres_per_tile,
+        tile_margin=(
+            args.tile_margin
+            if args.tile_margin is not None
+            else (REAL_TILE_MARGIN if args.tile_size == REAL_TILE_SIZE else 0)
+        ),
     )
 
 
@@ -120,9 +129,20 @@ def build_parser() -> argparse.ArgumentParser:
     # These defaults are the real island contract.  The small overrides are
     # intentionally available for generated, fast synthetic grids.
     mosaic.add_argument("--tile-size", type=int, default=512)
+    # Pixels cut from every side of every tile. Default: the real 16 px for real 512 px tiles, otherwise 0.
+    mosaic.add_argument("--tile-margin", type=int, default=None)
     mosaic.add_argument("--grid-size", type=int, default=32)
     mosaic.add_argument("--metres-per-tile", type=int, default=480)
     mosaic.set_defaults(func=_mosaic_command)
+
+    resample = subparsers.add_parser(
+        "resample", help="resize a square mosaic to a power-of-two side for Unreal"
+    )
+    resample.add_argument("--input", type=Path, required=True)
+    resample.add_argument("--output", type=Path, required=True)
+    resample.add_argument("--size", type=int, default=8192)
+    resample.add_argument("--force", action="store_true")
+    resample.set_defaults(func=_resample_command)
     return parser
 
 
