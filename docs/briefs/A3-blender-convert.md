@@ -59,12 +59,15 @@ needs no new dependency; if you think it does, stop and say so in the PR),
 | models under `dz\water\` | 7 (33 objects) |
 
 **Unpacked archives.** Claude unpacks the `.pbo` files with BankRev into one
-folder. Measured layout for one archive (`structures_residential.pbo`), under
-the output folder `<root>`:
+folder. Measured layout, after unpacking all 26 archives the Cherno tile needs into one
+folder `<root>` (archive `structures_residential.pbo` as the example):
 
-    <root>/structures_residential/structures_residential.txt
-    <root>/structures_residential/structures_residential/sheds/shed_m1.p3d
-    <root>/structures_residential/structures_residential/config.bin
+    <root>/structures_residential.txt
+    <root>/structures_residential/sheds/shed_m1.p3d
+    <root>/structures_residential/config.bin
+
+(`-f <root>` given to BankRev for every archive). The resolver must find the
+`.txt` files at any depth, because other layouts also occur.
 
 The `.txt` holds the archive header. Its first line is the prefix:
 
@@ -111,6 +114,15 @@ rules:
   first_lod_only=True)`;
 - export only objects of type `MESH` whose name does not start with `proxy`;
   count the proxies and keep their names in the manifest (as strings);
+- **undo the add-on's bounding-centre shift** (new rule, see "Model origin" in
+  `docs/contracts/mesh_axes.md`): read the model's bounding centre `c` with
+  `from DZObjectBuilder.io.data_p3d_odol import ODOL_File` and
+  `with open(path, "rb") as f: c = ODOL_File.read(f).bounding_center` (after the
+  add-on is enabled). `c` is in the DayZ frame (x east, y up, z north). The add-on
+  has added `c` to every vertex, so subtract it again: in Blender's frame
+  `b = (px, pz, py)` subtract `(c.x, c.z, c.y)` from every vertex of every
+  exported mesh. Do this **before** the rotation below. If `c` cannot be read,
+  record the model as `failed`, never convert it without the shift;
 - bake the rotation `Rotation(-pi/2, 4, "Z")` into each mesh's data, then export
   FBX with default axes and `global_scale = 1.0`. The contract gives the chain:
   the add-on stores `b = (px, pz, py)`, the bake gives `b' = (by, -bx, bz)`, and
@@ -165,7 +177,8 @@ order:
 or null), `message` (null when ok), `lod` (name of the imported object group or
 level, as the add-on reports it), `objects_exported`, `proxies_skipped` (count)
 and `proxy_names` (list of strings), `vertex_count`, `triangle_count`,
-`bounds_ue_cm` (`{"min": [x, y, z], "max": [x, y, z]}` of the **baked** vertices
+`bounding_center_dayz` (`[x, y, z]`, metres, as read from the file), `bounds_ue_cm`
+(`{"min": [x, y, z], "max": [x, y, z]}` of the **baked, centre-subtracted** vertices
 times 100, in UE axes), `material_slots` (list of names), `source_size`,
 `source_sha256`, `tool_version`. Top level: `schema_version` (1), counts of
 each status, `blender_version`, `addon_version` if known, and the list.
@@ -176,8 +189,9 @@ Tests you write (Claude runs them):
 
 1. The naming rule: the `shed_m1` example above, case folding, a collision is an
    error.
-2. The axis chain: for a few vertices `v_dayz`, applying your baked rotation and
-   then the documented FBX step gives `100 * M * v_dayz` with
+2. The axis chain: for a few vertices `v_dayz` and a non-zero centre `c`, the
+   centre subtraction, your baked rotation and then the documented FBX step give
+   `100 * M * (v_dayz - c)` with
    `M = [[0,0,1],[1,0,0],[0,1,0]]`. Include a non-symmetric vertex so that a
    mirror or a swap fails.
 3. `list` on a synthetic shard folder: counts, sorting, idempotent second run,
@@ -197,8 +211,10 @@ Real-data checks, run by Claude on the Cherno tile after your PR:
 | Check | Expected |
 |---|---|
 | `list` | 703 models, 23,126 objects, folder counts as in the table above |
-| `shed_m1` (`dz\structures\residential\sheds\shed_m1.p3d`) | 509 vertices; bounds in UE cm X -175..135, Y -211..172, Z -82..355 |
-| `city_firestation` (`dz\structures\residential\firedep\city_firestation.p3d`) | 33,277 vertices, 193 proxies skipped |
+| `shed_m1` (`dz\structures\residential\sheds\shed_m1.p3d`) | 509 vertices; `bounding_center_dayz` (-0.194, 1.174, -0.348); bounds in UE cm X -140..170, Y -192..191, Z -199..238 (the values without the centre rule were X -175..135, Y -211..172, Z -82..355, and are wrong) |
+| `t_piceaabies_3f` (`dz\plants\tree\t_piceaabies_3f.p3d`) | 8,082 vertices; `bounding_center_dayz` y about 12.24; centre-subtracted Z about -1461..+1447 cm |
+| `city_firestation` (`dz\structures\residential\firedep\city_firestation.p3d`) | 33,277 vertices, 193 proxies skipped, `bounding_center_dayz` (0, 0, 0) |
+| terrain check, 80 most-used models | Claude runs it: for models with `abs(c_y) > 1 m`, at least 27 of 32 have a median lowest point within 1.5 m of the ground (or the roots explanation above) |
 | all 703 | at least 95 percent `ok`; every failure has a message |
 
 If a real number differs, Claude stops and reports it to the human.
