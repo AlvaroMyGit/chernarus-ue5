@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/models_manifest.schema.json",
+  "title": "Batch p3d-to-FBX conversion manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "counts", "blender_version", "models"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "failed", "missing"],
+      "properties": {
+        "ok": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "missing": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "blender_version": { "type": ["string", "null"] },
+    "addon_version": { "type": ["string", "null"] },
+    "models": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/model" }
+    }
+  },
+  "$defs": {
+    "bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "status",
+        "fbx",
+        "message",
+        "lod",
+        "objects_exported",
+        "proxies_skipped",
+        "proxy_names",
+        "vertex_count",
+        "triangle_count",
+        "bounds_ue_cm",
+        "material_slots",
+        "source_size",
+        "source_sha256",
+        "tool_version"
+      ],
+      "properties": {
+        "model": { "type": "string", "minLength": 1 },
+        "status": { "type": "string", "enum": ["ok", "failed", "missing"] },
+        "fbx": { "type": ["string", "null"] },
+        "message": { "type": ["string", "null"] },
+        "lod": { "type": ["string", "null"] },
+        "objects_exported": { "type": "integer", "minimum": 0 },
+        "proxies_skipped": { "type": "integer", "minimum": 0 },
+        "proxy_names": { "type": "array", "items": { "type": "string" } },
+        "vertex_count": { "type": "integer", "minimum": 0 },
+        "triangle_count": { "type": "integer", "minimum": 0 },
+        "bounds_ue_cm": {
+          "anyOf": [{ "$ref": "#/$defs/bounds" }, { "type": "null" }]
+        },
+        "material_slots": { "type": "array", "items": { "type": "string" } },
+        "source_size": {
+          "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }]
+        },
+        "source_sha256": {
+          "anyOf": [
+            { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            { "type": "null" }
+          ]
+        },
+        "tool_version": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
