@@ -223,3 +223,86 @@ Open the PR with the template, tag it `[Vibe]`, list the assumptions about `_noh
 and `_smdi` under "Known limitations", and say which tests cover each acceptance
 item. Do not commit generated PNGs, JSON from real runs, or anything from the
 game.
+
+---
+
+# Round 2 (added by Claude after the real Cherno run)
+
+Round 1 works on real data: 921 materials, 2,341 textures, 2,308 converted. The run
+showed one thing the brief got wrong, and it is central. **For most shaders the colour
+texture is not in the rvmat. It is the texture on the model's own material slot**
+(`P3D: <texture>.paa :: <rvmat>`, the part before `::`). Measured: `Super` stage 7 is
+`dz/data/data/env_land_co.paa`, a shared environment colour lookup, not the albedo; 495
+of the 504 materials that came out with no base colour have a slot texture; only
+`Multi` carries its own colours (stages 0 to 3, which match the slot texture). Also, 29
+rvmats are used with several different slot textures, so a material is identified by
+**(slot texture, rvmat)**, not by the rvmat alone.
+
+Owned files are the same as round 1. Do not touch anything else. You still cannot run
+commands; Claude runs the tests and the real run.
+
+## 1. Slot textures in the survey
+
+- For each model slot with a `.paa` texture name, resolve the file name to a game path
+  exactly as rvmats are resolved: case-insensitive, nearest folder to the model wins,
+  ambiguity and missing reported, never fatal. Add a `.paa` filename index next to the
+  `.rvmat` one in `ArchiveIndex` (one walk of the archives for both).
+- A slot texture that is a generated colour (`#(argb,8,8,3)color(r,g,b,a,co)`, already
+  parsed into `MaterialSlot.procedural`) becomes a constant `[r,g,b,a]`.
+- A slot with an empty texture part has no slot colour.
+- `survey.json`: each rvmat entry gets `slots`: a list of
+  `{"texture": "<game path>" | null, "constant": [r,g,b,a] | null, "slot_names": [...], "models": [...]}`
+  (`slot_names` are the original A3 slot strings without the Blender `.001` suffix, so
+  Unreal can find the material from the imported mesh). Add `missing_slot_textures`
+  (name, models) like `missing_rvmats`, and counts.
+
+## 2. Mapping: a slot source
+
+- A role may be `{"source": "slot"}`: take the colour from the slot texture (or its
+  constant). It is valid for `base_color` only. Keep `stage`/`kind` as they are.
+- **A shader block that has no `missing` key inherits the mapping's `default.missing`**
+  (today it silently becomes `"null"`, so the default never applies to the shaders
+  that are listed). A `missing` key inside a shader still overrides the role it names.
+- `mapping.json` is Claude's file; do not edit it. Test with a small synthetic one.
+
+## 3. `materials.json`: one entry per (slot texture, rvmat)
+
+- Key: `"<texture game path>|<rvmat game path>"`, or `"const:r,g,b,a|<rvmat>"` for a
+  generated colour, or `"-|<rvmat>"` when the slot has no texture. Lower case, `/`.
+  Bump `schema_version` to 2 and update the schema.
+- Each entry keeps today's fields (`shader`, `base_color`, `normal`, `orm`, `alpha`,
+  `two_sided`, `notes`, `models`) and adds `rvmat` (game path), `slot_texture`
+  (game path or null) and `slot_names` (list).
+- When the base-colour role is `{"source": "slot"}`: the entry's `base_color` is the
+  converted slot texture PNG (`..._bc.png`) or the constant. Slot textures are added to
+  the set of textures that `convert` converts and record their `output_map` (`bc`).
+- Everything else (normal, ORM, notes, alpha) is computed per rvmat as today and shared
+  by the entries of that rvmat.
+
+## 4. ORM constants must use the same packing as images
+
+Today a procedural `SMDI` stage such as `color(0.5,0,1,1,DTSMDI)` becomes the ORM constant
+`[0.5, 0.0, 1.0, 1.0]`, i.e. the raw colour, while a real `_smdi` image goes through
+`pack_orm` (gloss inverted, channels placed by the named constants). Make the constant go
+through the same function so both paths agree, and test it with both values of
+`SMDI_GLOSS_INVERTED`.
+
+## 5. Acceptance checks (synthetic, in `test_materials.py`)
+
+1. Slot texture resolution: nearest folder wins, missing and ambiguous reported,
+   generated colour becomes a constant, empty texture part gives none.
+2. `source: slot`: colour comes from the slot texture; a constant slot colour is emitted
+   as `{"constant": ...}`; a slot with no texture falls to the `missing` policy.
+3. Two slots with different textures on one rvmat give two entries with different keys
+   and the same `normal`/`orm`; `slot_names` are kept.
+4. A shader block without `missing` inherits `default.missing`; with `missing` it
+   overrides only the role it names.
+5. ORM constant equals `pack_orm` of a 1x1 image with the same colour, for both gloss
+   settings.
+6. `materials.json` v2 and the survey validate against the shipped schemas.
+
+## Not in round 2
+
+Multi-layer blending for `Multi`, detail/macro maps, wind masks for foliage, vehicles'
+generated colours beyond the constant above, and the unverified channel layouts of
+`_nohq` and `_smdi` (Claude checks those in the editor).

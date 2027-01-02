@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/materials.schema.json",
+  "title": "Packed material manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "materials", "no_material"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 2 },
+    "materials": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/material" }
+    },
+    "no_material": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.p3d$"
+      }
+    }
+  },
+  "$defs": {
+    "map_value": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["png"],
+          "properties": {
+            "png": {
+              "type": "string",
+              "pattern": "^textures/(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.png$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["constant"],
+          "properties": {
+            "constant": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          }
+        }
+      ]
+    },
+    "nullable_map_value": {
+      "anyOf": [
+        { "$ref": "#/$defs/map_value" },
+        { "type": "null" }
+      ]
+    },
+    "rvmat_path": {
+      "type": "string",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.rvmat$"
+    },
+    "paa_path": {
+      "type": "string",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.paa$"
+    },
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shader",
+        "rvmat",
+        "slot_texture",
+        "slot_names",
+        "base_color",
+        "normal",
+        "orm",
+        "alpha",
+        "two_sided",
+        "notes",
+        "models"
+      ],
+      "properties": {
+        "shader": { "type": "string", "minLength": 1 },
+        "rvmat": { "$ref": "#/$defs/rvmat_path" },
+        "slot_texture": {
+          "anyOf": [
+            { "$ref": "#/$defs/paa_path" },
+            { "type": "null" }
+          ]
+        },
+        "slot_names": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "base_color": { "$ref": "#/$defs/nullable_map_value" },
+        "normal": { "$ref": "#/$defs/nullable_map_value" },
+        "orm": { "$ref": "#/$defs/nullable_map_value" },
+        "alpha": { "type": "string", "enum": ["opaque", "cutout", "blend"] },
+        "two_sided": { "type": "boolean" },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.p3d$"
+          }
+        }
+      }
+    }
+  }
+}
