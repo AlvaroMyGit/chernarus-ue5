@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -42,15 +43,19 @@ from material_common import (  # noqa: E402
 
 TOOL_VERSION = "1.0.0"
 REAL_TILE_SIZE = 512
+# Measured on the island: every 512 px tile is 1 px per metre and repeats a 16 px margin of each neighbour on all
+# four sides (the last 16 px of a tile equal px 16 to 31 of its eastern neighbour, difference 0.00; the material
+# says u = x / 512 + 16 / 512). Only the central 480 px are the tile's own 480 m.
+REAL_TILE_MARGIN = 16
 REAL_GRID_SIZE = 32
 METRES_PER_TILE = 480
 ORIENTATIONS = ("none", "flip-v", "flip-h", "flip-vh")
 ORIENTATION_STATEMENT = "north-up; column index = east; row 0 = north"
 SAMPLE_SEED = 20240517
 SAMPLE_TILES = 64
-# Measured on the island: the right orientation scores 1.86 (all seams) / 1.90 (sample), the wrong ones 2.63 to
-# 3.53. Tiles are DXT-compressed one by one, so even a correct stitch is well above 1.0.
-DEFAULT_MAX_SEAM_RATIO = 2.2
+# Measured on the island with the 16 px tile margin cut: the right orientation scores 1.19 and the wrong ones 2.22 to
+# 3.32. (Without the cut the right one scored 1.9, because the tiles' repeated margins are not continuous.)
+DEFAULT_MAX_SEAM_RATIO = 1.6
 MANIFEST_FILENAME = "ground_manifest.json"
 MARKER_FILENAME = ".ground_pipeline.json"
 OrientationName = Literal["auto", "none", "flip-v", "flip-h", "flip-vh"]
@@ -142,6 +147,8 @@ class GroundManifest(ContractModel):
     schema_version: Literal[1, 2] = 1
     kind: Kind
     tile_size_px: int = Field(ge=2)
+    # Pixels cut from each side of every tile before stitching (absent in older manifests: 0).
+    tile_margin_px: int = Field(default=0, ge=0)
     tile_grid: list[int] = Field(min_length=2, max_length=2)
     metres_per_tile: int = Field(ge=1)
     world_extent_m: int = Field(ge=1)
@@ -239,7 +246,9 @@ class EdgeData:
     inner_bottom: float
 
 
-def _validate_dimensions(tile_size: int, grid_size: int, metres_per_tile: int) -> None:
+def _validate_dimensions(
+    tile_size: int, grid_size: int, metres_per_tile: int, tile_margin: int = 0
+) -> None:
     for label, value in (
         ("tile size", tile_size),
         ("grid size", grid_size),
@@ -251,7 +260,11 @@ def _validate_dimensions(tile_size: int, grid_size: int, metres_per_tile: int) -
         raise ValueError("tile size must be at least 2 pixels for seam checks")
     if grid_size > 999:
         raise ValueError("grid size cannot exceed the three-digit tile naming scheme")
-    if grid_size * tile_size < 4:
+    if isinstance(tile_margin, bool) or not isinstance(tile_margin, int) or tile_margin < 0:
+        raise ValueError("tile margin must be a non-negative integer")
+    if tile_size - 2 * tile_margin < 2:
+        raise ValueError("the tile margin leaves less than 2 pixels of each tile")
+    if grid_size * (tile_size - 2 * tile_margin) < 4:
         raise ValueError("the mosaic must be at least 4 pixels wide")
 
 
@@ -547,8 +560,16 @@ def _round_seam_entry(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _crop_margin(image: Image.Image, margin: int) -> Image.Image:
+    """The tile without the margin it shares with its neighbours."""
+
+    if margin == 0:
+        return image
+    return image.crop((margin, margin, image.width - margin, image.height - margin))
+
+
 def _collect_base_edges(
-    tiles: Sequence[Tile], out_dir: Path, tile_size: int
+    tiles: Sequence[Tile], out_dir: Path, tile_size: int, tile_margin: int = 0
 ) -> tuple[dict[tuple[int, int], EdgeData], list[str]]:
     edges: dict[tuple[int, int], EdgeData] = {}
     failures: list[str] = []
@@ -558,7 +579,7 @@ def _collect_base_edges(
             with Image.open(path) as image:
                 if image.format != "PNG" or image.size != (tile_size, tile_size):
                     raise ValueError("wrong PNG format or dimensions")
-                edges[tile.key] = _extract_edges(image)
+                edges[tile.key] = _extract_edges(_crop_margin(image, tile_margin))
             tile.status = "ok"
             tile.message = None
             tile.png = tile_png_relative(tile)
@@ -773,6 +794,7 @@ def _make_manifest(
     *,
     kind: Kind,
     tile_size: int,
+    tile_margin: int = 0,
     grid_size: int,
     metres_per_tile: int,
     requested: OrientationName,
@@ -788,6 +810,7 @@ def _make_manifest(
         schema_version=2 if kind == "mask" else 1,
         kind=kind,
         tile_size_px=tile_size,
+        tile_margin_px=tile_margin,
         tile_grid=[grid_size, grid_size],
         metres_per_tile=metres_per_tile,
         world_extent_m=grid_size * metres_per_tile,
@@ -872,8 +895,10 @@ def _build_outputs(
     tile_size: int,
     grid_size: int,
     orientation: str,
+    tile_margin: int = 0,
 ) -> list[OutputManifestEntry]:
-    full_size = tile_size * grid_size
+    kept = tile_size - 2 * tile_margin
+    full_size = kept * grid_size
     mosaic = Image.new("RGB", (full_size, full_size))
     full_relative = output_filenames(full_size)[0]
     try:
@@ -883,11 +908,11 @@ def _build_outputs(
                 if source.size != (tile_size, tile_size):
                     raise ValueError(f"converted tile has wrong dimensions: {tile.name}")
                 with source.convert("RGB") as rgb:
-                    oriented = apply_orientation(rgb, orientation)
+                    oriented = _crop_margin(apply_orientation(rgb, orientation), tile_margin)
                     try:
                         mosaic.paste(
                             oriented,
-                            (tile.column * tile_size, tile.row * tile_size),
+                            (tile.column * kept, tile.row * kept),
                         )
                     finally:
                         oriented.close()
@@ -922,10 +947,12 @@ def _build_mask_outputs(
     tile_size: int,
     grid_size: int,
     orientation: str,
+    tile_margin: int = 0,
 ) -> list[OutputManifestEntry]:
     """Assemble RGBA masks without converting or premultiplying any channel."""
 
-    full_size = tile_size * grid_size
+    kept = tile_size - 2 * tile_margin
+    full_size = kept * grid_size
     filenames = output_filenames(full_size, "mask")
     mosaic = Image.new("RGBA", (full_size, full_size))
     try:
@@ -934,11 +961,11 @@ def _build_mask_outputs(
             with Image.open(path) as source:
                 if source.size != (tile_size, tile_size) or source.mode != "RGBA":
                     raise ValueError(f"converted mask has wrong format: {tile.name}")
-                oriented = apply_orientation(source, orientation)
+                oriented = _crop_margin(apply_orientation(source, orientation), tile_margin)
                 try:
                     mosaic.paste(
                         oriented,
-                        (tile.column * tile_size, tile.row * tile_size),
+                        (tile.column * kept, tile.row * kept),
                     )
                 finally:
                     oriented.close()
@@ -1035,10 +1062,16 @@ def run_mosaic(
     tile_size: int = REAL_TILE_SIZE,
     grid_size: int = REAL_GRID_SIZE,
     metres_per_tile: int = METRES_PER_TILE,
+    tile_margin: int = 0,
 ) -> dict[str, Any]:
-    """Convert, check and assemble one complete ground tile grid."""
+    """Convert, check and assemble one complete ground tile grid.
 
-    _validate_dimensions(tile_size, grid_size, metres_per_tile)
+    ``tile_margin`` pixels are cut from every side of every tile before stitching (the real tiles carry a
+    16 px margin copied from their neighbours, see REAL_TILE_MARGIN).
+    """
+
+    _validate_dimensions(tile_size, grid_size, metres_per_tile, tile_margin)
+    make_manifest = functools.partial(_make_manifest, tile_margin=tile_margin)
     if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs <= 0:
         raise ValueError("jobs must be a positive integer")
     if orientation not in ("auto", *ORIENTATIONS):
@@ -1050,7 +1083,7 @@ def run_mosaic(
     if not math.isfinite(max_seam_ratio) or max_seam_ratio < 0:
         raise ValueError("max seam ratio must be a finite non-negative number")
     out_dir = Path(out_dir)
-    full_size = tile_size * grid_size
+    full_size = (tile_size - 2 * tile_margin) * grid_size
     root_files = output_filenames(full_size, kind)
     prefix = command_prefix(imagetopaa_cmd, "ImageToPAA")
     tiles = discover_tiles(layers_dir, kind, grid_size)
@@ -1061,6 +1094,7 @@ def run_mosaic(
     if previous is not None and (
         previous.kind != kind
         or previous.tile_size_px != tile_size
+        or previous.tile_margin_px != tile_margin
         or previous.tile_grid != [grid_size, grid_size]
         or previous.metres_per_tile != metres_per_tile
         or previous.world_extent_m != grid_size * metres_per_tile
@@ -1114,7 +1148,7 @@ def run_mosaic(
     failed = [tile for tile in tiles if tile.status != "ok"]
     if failed:
         failures = [f"{tile.name}: {tile.message or 'conversion failed'}" for tile in failed]
-        manifest = _make_manifest(
+        manifest = make_manifest(
             kind=kind,
             tile_size=tile_size,
             grid_size=grid_size,
@@ -1151,7 +1185,7 @@ def run_mosaic(
                 tile.png = None
                 invalid_masks.append(f"{tile.name}: {tile.message}")
         if invalid_masks:
-            manifest = _make_manifest(
+            manifest = make_manifest(
                 kind=kind,
                 tile_size=tile_size,
                 grid_size=grid_size,
@@ -1178,9 +1212,9 @@ def run_mosaic(
                 manifest=MANIFEST_FILENAME,
             )
         outputs = _build_mask_outputs(
-            tiles, out_dir, tile_size, grid_size, orientation
+            tiles, out_dir, tile_size, grid_size, orientation, tile_margin
         )
-        manifest = _make_manifest(
+        manifest = make_manifest(
             kind=kind,
             tile_size=tile_size,
             grid_size=grid_size,
@@ -1207,9 +1241,11 @@ def run_mosaic(
             manifest=MANIFEST_FILENAME,
         )
 
-    base_edges, edge_failures = _collect_base_edges(tiles, out_dir, tile_size)
+    base_edges, edge_failures = _collect_base_edges(
+        tiles, out_dir, tile_size, tile_margin
+    )
     if edge_failures:
-        manifest = _make_manifest(
+        manifest = make_manifest(
             kind=kind,
             tile_size=tile_size,
             grid_size=grid_size,
@@ -1265,7 +1301,7 @@ def run_mosaic(
             f"best orientation {chosen} has seam ratio {worst_score:.6f}; "
             f"limit is {max_seam_ratio:.6f}"
         ]
-        manifest = _make_manifest(
+        manifest = make_manifest(
             kind=kind,
             tile_size=tile_size,
             grid_size=grid_size,
@@ -1294,8 +1330,8 @@ def run_mosaic(
             manifest=MANIFEST_FILENAME,
         )
 
-    outputs = _build_outputs(tiles, out_dir, tile_size, grid_size, chosen)
-    manifest = _make_manifest(
+    outputs = _build_outputs(tiles, out_dir, tile_size, grid_size, chosen, tile_margin)
+    manifest = make_manifest(
         kind=kind,
         tile_size=tile_size,
         grid_size=grid_size,

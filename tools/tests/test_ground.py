@@ -365,9 +365,48 @@ def test_cli_help_and_invalid_jobs(tmp_path, monkeypatch, capsys):
 
 
 def test_the_default_seam_limit_separates_the_measured_scores():
-    # Measured on the island: the right orientation scores 1.86 to 1.90, the wrong ones 2.63 and more.
-    assert 1.9 < ground.DEFAULT_MAX_SEAM_RATIO < 2.63
+    # Measured on the island (margin cut): the right orientation scores 1.19, the wrong ones 2.22 and more.
+    assert 1.2 < ground.DEFAULT_MAX_SEAM_RATIO < 2.22
     args = ground_cli.build_parser().parse_args(
         ["mosaic", "--layers-dir", "a", "--out-dir", "b", "--imagetopaa-cmd", "c"]
     )
     assert args.max_seam_ratio == ground.DEFAULT_MAX_SEAM_RATIO
+
+
+def test_tile_margin_is_cut_so_neighbouring_tiles_continue_each_other(tmp_path, monkeypatch):
+    # Real tiles repeat a margin of their neighbours on all four sides (measured on the island: 16 px of 512).
+    # Here: 8 px tiles with a 2 px margin, so each tile keeps its own 4 x 4 pixels of a 16 x 16 world.
+    margin, kept, grid = 2, TILE_SIZE - 4, GRID_SIZE
+    world_size = kept * grid
+    rng = np.random.default_rng(4242)
+    world = rng.integers(0, 256, (world_size + 2 * margin, world_size + 2 * margin, 3), dtype=np.uint8)
+    layers = tmp_path / "layers"
+    layers.mkdir()
+    for column in range(grid):
+        for row in range(grid):
+            block = world[row * kept : row * kept + TILE_SIZE, column * kept : column * kept + TILE_SIZE]
+            Image.fromarray(block, "RGB").save(
+                layers / (ground._tile_name("satellite", column, row) + ".paa"), format="PNG"
+            )
+    command, _ = make_fake_converter(tmp_path, monkeypatch)
+    out = tmp_path / "out"
+    report = run_grid(layers, out, command, tile_margin=margin)
+    assert report["exit_code"] == 0
+    names = [item["file"] for item in manifest(out)["outputs"]]
+    assert names == [f"ground_color_{world_size}.png", f"ground_color_{world_size // 2}.png",
+                     f"ground_color_{world_size // 4}.png"]
+    assert manifest(out)["tile_margin_px"] == margin
+    with Image.open(out / names[0]) as mosaic:
+        assert mosaic.size == (world_size, world_size)
+        assert np.array_equal(np.asarray(mosaic), world[margin:-margin, margin:-margin])
+
+
+def test_a_margin_that_eats_the_tile_is_refused(tmp_path, monkeypatch):
+    command, _ = make_fake_converter(tmp_path, monkeypatch)
+    layers = make_grid(tmp_path / "grid")
+    try:
+        run_grid(layers, tmp_path / "out", command, tile_margin=4)
+    except ValueError as error:
+        assert "margin" in str(error)
+    else:
+        raise AssertionError("a margin of half the tile or more must be refused")
