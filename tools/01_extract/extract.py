@@ -21,7 +21,7 @@ import json
 import sys
 from pathlib import Path
 
-from census import run_census
+from census import GROUPS, LIST_STATUSES, run_census
 from external import HEIGHTMAP_CANDIDATES, UNPACK_CANDIDATES, run_external
 from landscape import DEFAULT_SIZE, run_landscape
 from pipeline import run_placements
@@ -67,6 +67,11 @@ def cmd_census(args: argparse.Namespace) -> dict:
         cell_size=args.cell_size,
         dry_run=args.dry_run,
         force=args.force,
+        models_list=args.models_list,
+        list_groups=args.list_group,
+        list_statuses=args.list_status,
+        list_resolvable_only=args.list_resolvable_only,
+        list_limit=args.list_limit,
     )
 
 
@@ -198,6 +203,38 @@ def build_parser() -> argparse.ArgumentParser:
     )
     census_parser.add_argument(
         "--unpacked-root", type=Path, help="optional folder of unpacked archives"
+    )
+    census_parser.add_argument(
+        "--models-list",
+        type=Path,
+        help="also write an A3 models list from the census model rows",
+    )
+    census_parser.add_argument(
+        "--list-group",
+        action="append",
+        choices=GROUPS,
+        default=[],
+        metavar="NAME",
+        help="limit the models list to a group; repeat to combine groups",
+    )
+    census_parser.add_argument(
+        "--list-status",
+        action="append",
+        choices=LIST_STATUSES,
+        default=[],
+        metavar="STATUS",
+        help="limit the models list to a manifest status; requires --models-manifest",
+    )
+    census_parser.add_argument(
+        "--list-resolvable-only",
+        action="store_true",
+        help="drop models that do not resolve in --unpacked-root",
+    )
+    census_parser.add_argument(
+        "--list-limit",
+        type=int,
+        metavar="N",
+        help="keep the N models with the most objects in the models list",
     )
     census_parser.add_argument(
         "--cell-size",

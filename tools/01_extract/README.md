@@ -101,6 +101,25 @@ and busiest cells, and the most frequent models. It is validated before writing
 and contains no absolute paths or timestamps. `--dry-run` validates the inputs
 and prints the plan without writing; `--force` bypasses the output cache.
 
+`--models-list FILE` additionally writes the A3 `ModelsList` format, with one
+row per distinct model and deterministic path ordering. The list-only filters
+can be combined and repeated where applicable:
+
+- `--list-group NAME` selects `vegetation`, `roads`, `rocks`, `structures` or
+  `other`; repeat it for several groups.
+- `--list-status STATUS` selects `ok`, `failed` or `absent` and requires
+  `--models-manifest`; repeat it for several statuses.
+- `--list-resolvable-only` requires `--unpacked-root` and keeps only models the
+  A3 resolver can find there.
+- `--list-limit N` keeps the N selected models with the most objects, breaking
+  ties by path. The written rows remain sorted by model path.
+
+These filters do not change the report, which still covers every model in the
+selected spatial slice. An empty selection writes a valid empty list and sets
+`models_list_empty` in the printed summary. The version 2 report also includes
+`asset_path_collisions`, `invalid_asset_names` and `other_objects` for checking
+Unreal mesh paths before conversion.
+
 ## Flags
 
 - `--bbox minX minZ maxX maxZ` — spatial filter in DayZ meters (X east, Z north).
