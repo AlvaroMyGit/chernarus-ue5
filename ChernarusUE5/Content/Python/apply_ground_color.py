@@ -120,6 +120,10 @@ def import_texture(mosaic, asset_path):
     if texture is None:
         raise RuntimeError("the mosaic could not be imported as %s" % asset_path)
     wanted = png_width(mosaic)
+    if wanted & (wanted - 1):
+        raise RuntimeError(
+            "the mosaic is %d px wide; the engine only keeps the virtual texture flag (and full mips) on powers of two. "
+            "Make one with ground_cli.py resample." % wanted)
     if texture.blueprint_get_size_x() != wanted or texture.blueprint_get_size_y() != wanted:
         raise RuntimeError("the texture is %d x %d but the mosaic is %d x %d" % (
             texture.blueprint_get_size_x(), texture.blueprint_get_size_y(), wanted, wanted))
@@ -129,6 +133,8 @@ def import_texture(mosaic, asset_path):
     texture.set_editor_property("mip_gen_settings", unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
     texture.set_editor_property("address_x", unreal.TextureAddress.TA_CLAMP)
     texture.set_editor_property("address_y", unreal.TextureAddress.TA_CLAMP)
+    if not texture.get_editor_property("virtual_texture_streaming"):
+        raise RuntimeError("the engine did not keep the virtual texture flag on %s" % asset_path)
     texture.modify()
     unreal.EditorAssetLibrary.save_loaded_asset(texture)
     log("imported %s (%d x %d, virtual texture %s)" % (
