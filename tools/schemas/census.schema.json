@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/census.schema.json",
+  "title": "Streaming island census",
+  "description": "Deterministic aggregate census in DayZ meters; no per-object placements.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "summary",
+    "groups",
+    "categories",
+    "models",
+    "unresolved_folders",
+    "cells",
+    "models_per_object_top"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "summary": { "$ref": "#/$defs/summary" },
+    "groups": { "$ref": "#/$defs/groups" },
+    "categories": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/countRow" }
+    },
+    "models": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/modelRow" }
+    },
+    "unresolved_folders": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/unresolvedRow" }
+    },
+    "cells": { "$ref": "#/$defs/cells" },
+    "models_per_object_top": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/topModel" }
+    }
+  },
+  "$defs": {
+    "countRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["models", "objects"],
+      "properties": {
+        "models": { "type": "integer", "minimum": 0 },
+        "objects": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "extent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_x", "max_x", "min_z", "max_z"],
+      "properties": {
+        "min_x": { "type": "number" },
+        "max_x": { "type": "number" },
+        "min_z": { "type": "number" },
+        "max_z": { "type": "number" }
+      }
+    },
+    "scaleBounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object_count",
+        "model_count",
+        "degenerate_count",
+        "mirrored_count",
+        "extent",
+        "scale"
+      ],
+      "properties": {
+        "object_count": { "type": "integer", "minimum": 0 },
+        "model_count": { "type": "integer", "minimum": 0 },
+        "degenerate_count": { "type": "integer", "minimum": 0 },
+        "mirrored_count": { "type": "integer", "minimum": 0 },
+        "extent": {
+          "anyOf": [{ "$ref": "#/$defs/extent" }, { "type": "null" }]
+        },
+        "scale": {
+          "anyOf": [{ "$ref": "#/$defs/scaleBounds" }, { "type": "null" }]
+        }
+      }
+    },
+    "groups": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vegetation", "roads", "rocks", "structures", "other"],
+      "properties": {
+        "vegetation": { "$ref": "#/$defs/countRow" },
+        "roads": { "$ref": "#/$defs/countRow" },
+        "rocks": { "$ref": "#/$defs/countRow" },
+        "structures": { "$ref": "#/$defs/countRow" },
+        "other": { "$ref": "#/$defs/countRow" }
+      }
+    },
+    "modelRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "objects", "category", "group", "status", "resolvable"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1 },
+        "objects": { "type": "integer", "minimum": 1 },
+        "category": { "type": "string", "minLength": 1 },
+        "group": {
+          "type": "string",
+          "enum": ["vegetation", "roads", "rocks", "structures", "other"]
+        },
+        "status": { "type": "string", "minLength": 1 },
+        "resolvable": { "type": ["boolean", "null"] }
+      }
+    },
+    "unresolvedRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "models", "objects"],
+      "properties": {
+        "category": { "type": "string", "minLength": 1 },
+        "models": { "type": "integer", "minimum": 1 },
+        "objects": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "cellRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["row", "col", "objects"],
+      "properties": {
+        "row": { "type": "integer" },
+        "col": { "type": "integer" },
+        "objects": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "cellStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maximum", "p50", "p95", "p99", "busiest"],
+      "properties": {
+        "maximum": { "type": "integer", "minimum": 0 },
+        "p50": { "type": "number", "minimum": 0 },
+        "p95": { "type": "number", "minimum": 0 },
+        "p99": { "type": "number", "minimum": 0 },
+        "busiest": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/cellRow" }
+        }
+      }
+    },
+    "cells": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cell_size_m", "non_empty_cells", "all", "vegetation"],
+      "properties": {
+        "cell_size_m": { "type": "number", "exclusiveMinimum": 0 },
+        "non_empty_cells": { "type": "integer", "minimum": 0 },
+        "all": { "$ref": "#/$defs/cellStats" },
+        "vegetation": { "$ref": "#/$defs/cellStats" }
+      }
+    },
+    "topModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "objects"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1 },
+        "objects": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
