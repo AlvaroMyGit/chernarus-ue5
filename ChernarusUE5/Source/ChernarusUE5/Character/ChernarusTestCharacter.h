@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "TimerManager.h"
 #include "ChernarusTestCharacter.generated.h"
 
 class UCameraComponent;
@@ -22,6 +23,10 @@ struct FInputActionValue;
  *
  * The input actions and the mapping context are built in code, so the class works without any
  * Blueprint or input asset.
+ *
+ * Single-player only for now: sprint, free flight and the view mode are changed locally, with no
+ * server call, so a client in a networked game would be corrected by the server. The survival
+ * character (B7) replaces this class and is built for multiplayer.
  */
 UCLASS()
 class CHERNARUSUE5_API AChernarusTestCharacter : public ACharacter
@@ -54,6 +59,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chernarus|Camera")
 	float ThirdPersonArmCm = 280.f;
 
+	/** Height above the terrain at which the character is put down after waiting for the ground, in cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chernarus|Spawn")
+	float GroundClearanceCm = 120.f;
+
+	/** How long to wait for the terrain below to load before giving up and letting the character fall, in seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chernarus|Spawn")
+	float GroundWaitTimeoutSec = 60.f;
+
+	/**
+	 * Holds the character in place and checks a few times a second for the Landscape below it. When
+	 * it is there the character is put on the terrain and released. Only the Landscape counts, so a
+	 * roof or a tree at the spot does not lift the player onto it.
+	 */
+	void BeginWaitForGround();
+
 	/** True while the camera is at the character's eyes. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Chernarus|Camera")
 	bool bFirstPerson = false;
@@ -72,6 +92,7 @@ private:
 	void OnSprintCompleted();
 	void OnToggleView();
 	void OnToggleFly();
+	void CheckForGround();
 
 	UPROPERTY(VisibleAnywhere, Category = "Chernarus|Components")
 	TObjectPtr<USpringArmComponent> SpringArm;
@@ -108,4 +129,6 @@ private:
 	TObjectPtr<UInputAction> ToggleFlyAction;
 
 	bool bSprinting = false;
+	FTimerHandle GroundTimer;
+	double GroundWaitStartSec = 0.0;
 };

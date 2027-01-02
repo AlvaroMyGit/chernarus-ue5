@@ -43,3 +43,5 @@ def main(argv):
 if __name__ == "__main__":
     ok = main(sys.argv[1:])
     unreal.log("RESULT PASS" if ok else "RESULT FAIL")
+    if not ok:
+        raise SystemExit("set_game_mode failed")

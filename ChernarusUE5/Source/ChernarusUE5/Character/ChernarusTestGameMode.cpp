@@ -5,37 +5,9 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 
-DEFINE_LOG_CATEGORY_STATIC(LogChernarusGameMode, Log, All);
-
 AChernarusTestGameMode::AChernarusTestGameMode()
 {
 	DefaultPawnClass = AChernarusTestCharacter::StaticClass();
-}
-
-FVector AChernarusTestGameMode::ComputeSpawnLocation() const
-{
-	// DayZ X (east) -> UE Y, DayZ Z (north) -> UE X, both in metres -> centimetres.
-	const double X = SpawnDayzEastNorthMetres.Y * 100.0;
-	const double Y = SpawnDayzEastNorthMetres.X * 100.0;
-
-	FVector Location(X, Y, SpawnHeightIfNoGroundCm);
-	if (const UWorld* World = GetWorld())
-	{
-		FHitResult Hit;
-		const FVector Top(X, Y, 500000.0);
-		const FVector Bottom(X, Y, -200000.0);
-		if (World->LineTraceSingleByChannel(Hit, Top, Bottom, ECC_Visibility))
-		{
-			Location.Z = Hit.ImpactPoint.Z + SpawnHeightAboveGroundCm;
-		}
-		else
-		{
-			UE_LOG(LogChernarusGameMode, Warning,
-				TEXT("No ground found under the spawn point (%.0f, %.0f); starting at %.0f cm and falling."),
-				X, Y, Location.Z);
-		}
-	}
-	return Location;
 }
 
 void AChernarusTestGameMode::RestartPlayer(AController* NewPlayer)
@@ -53,6 +25,10 @@ void AChernarusTestGameMode::RestartPlayer(AController* NewPlayer)
 		return;
 	}
 
-	const FTransform Spawn(FRotator::ZeroRotator, ComputeSpawnLocation());
+	const FTransform Spawn(FRotator::ZeroRotator, FVector(SpawnXYCm.X, SpawnXYCm.Y, SpawnWaitHeightCm));
 	RestartPlayerAtTransform(NewPlayer, Spawn);
+	if (AChernarusTestCharacter* Character = Cast<AChernarusTestCharacter>(NewPlayer->GetPawn()))
+	{
+		Character->BeginWaitForGround();
+	}
 }

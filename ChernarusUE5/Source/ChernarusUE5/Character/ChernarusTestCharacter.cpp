@@ -14,6 +14,9 @@
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "LandscapeProxy.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
 #include "UObject/ConstructorHelpers.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogChernarusCharacter, Log, All);
@@ -180,7 +183,8 @@ void AChernarusTestCharacter::PawnClientRestart()
 	if (UEnhancedInputLocalPlayerSubsystem* Subsystem =
 			LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr)
 	{
-		Subsystem->ClearAllMappings();
+		// Only our own context, so other mappings of the local player stay.
+		Subsystem->RemoveMappingContext(MappingContext);
 		Subsystem->AddMappingContext(MappingContext, 0);
 	}
 	ApplyViewMode();
@@ -275,4 +279,50 @@ void AChernarusTestCharacter::OnToggleFly()
 	{
 		Movement->SetMovementMode(MOVE_Flying);
 	}
+}
+
+void AChernarusTestCharacter::BeginWaitForGround()
+{
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->StopMovementImmediately();
+	Movement->DisableMovement();
+	GroundWaitStartSec = GetWorld()->GetTimeSeconds();
+	GetWorldTimerManager().SetTimer(GroundTimer, this, &AChernarusTestCharacter::CheckForGround, 0.1f, true);
+}
+
+void AChernarusTestCharacter::CheckForGround()
+{
+	const FVector Here = GetActorLocation();
+	TArray<FHitResult> Hits;
+	GetWorld()->LineTraceMultiByChannel(
+		Hits, FVector(Here.X, Here.Y, 500000.0), FVector(Here.X, Here.Y, -200000.0), ECC_Visibility);
+	// Hits come nearest first; only the terrain counts.
+	const FHitResult* Ground = Hits.FindByPredicate(
+		[](const FHitResult& Hit) { return Cast<ALandscapeProxy>(Hit.GetActor()) != nullptr; });
+
+	const double Waited = GetWorld()->GetTimeSeconds() - GroundWaitStartSec;
+	if (!Ground && Waited < GroundWaitTimeoutSec)
+	{
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(
+				static_cast<uint64>(reinterpret_cast<UPTRINT>(this)), 0.3f, FColor::Yellow,
+				FString::Printf(TEXT("Waiting for the terrain to load... %.0f s"), Waited));
+		}
+		return;
+	}
+
+	GetWorldTimerManager().ClearTimer(GroundTimer);
+	if (Ground)
+	{
+		SetActorLocation(FVector(Here.X, Here.Y, Ground->ImpactPoint.Z + GroundClearanceCm), false, nullptr,
+			ETeleportType::TeleportPhysics);
+	}
+	else
+	{
+		UE_LOG(LogChernarusCharacter, Warning,
+			TEXT("No terrain found under (%.0f, %.0f) after %.0f s; letting the character fall from %.0f cm."),
+			Here.X, Here.Y, Waited, Here.Z);
+	}
+	GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 }
