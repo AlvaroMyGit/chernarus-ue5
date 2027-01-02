@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/ground_manifest.schema.json",
+  "title": "North-up ground colour mosaic manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "kind",
+    "tile_size_px",
+    "tile_grid",
+    "metres_per_tile",
+    "world_extent_m",
+    "orientation",
+    "orientation_requested",
+    "orientation_scores",
+    "orientation_statement",
+    "seam_check",
+    "resampling",
+    "tool_version",
+    "status",
+    "outputs",
+    "tiles",
+    "failures"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "kind": { "type": "string", "enum": ["satellite", "mask"] },
+    "tile_size_px": { "type": "integer", "minimum": 2 },
+    "tile_grid": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "metres_per_tile": { "type": "integer", "minimum": 1 },
+    "world_extent_m": { "type": "integer", "minimum": 1 },
+    "orientation": {
+      "type": "string",
+      "enum": ["auto", "none", "flip-v", "flip-h", "flip-vh"]
+    },
+    "orientation_requested": {
+      "type": "string",
+      "enum": ["auto", "none", "flip-v", "flip-h", "flip-vh"]
+    },
+    "orientation_scores": {
+      "type": "object",
+      "additionalProperties": { "type": "number", "minimum": 0 }
+    },
+    "orientation_statement": {
+      "type": "string",
+      "const": "north-up; column index = east; row 0 = north"
+    },
+    "seam_check": { "$ref": "#/$defs/nullable_seam_check" },
+    "resampling": { "type": "string", "const": "box" },
+    "tool_version": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["ok", "failed"] },
+    "outputs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/output" }
+    },
+    "tiles": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/tile" }
+    },
+    "failures": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "$defs": {
+    "nullable_seam_check": {
+      "anyOf": [
+        { "$ref": "#/$defs/seam_check" },
+        { "type": "null" }
+      ]
+    },
+    "seam_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sample_tiles",
+        "sample_seed",
+        "max_ratio",
+        "sample_score",
+        "full_score",
+        "worst"
+      ],
+      "properties": {
+        "sample_tiles": { "type": "integer", "minimum": 0 },
+        "sample_seed": { "type": "integer", "minimum": 0 },
+        "max_ratio": { "type": "number", "minimum": 0 },
+        "sample_score": { "type": "number", "minimum": 0 },
+        "full_score": { "type": "number", "minimum": 0 },
+        "worst": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/seam" },
+          "maxItems": 10
+        }
+      }
+    },
+    "seam": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tile_a", "tile_b", "direction", "seam", "inner", "ratio"],
+      "properties": {
+        "tile_a": { "$ref": "#/$defs/tile_name" },
+        "tile_b": { "$ref": "#/$defs/tile_name" },
+        "direction": { "type": "string", "enum": ["horizontal", "vertical"] },
+        "seam": { "type": "number", "minimum": 0 },
+        "inner": { "type": "number", "minimum": 0 },
+        "ratio": { "type": "number", "minimum": 0 }
+      }
+    },
+    "tile_name": {
+      "type": "string",
+      "pattern": "^[sm]_[0-9]{3}_[0-9]{3}_l(co|ca)$"
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "width", "height", "bytes", "sha256"],
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^[^/\\\\]+\\.png$"
+        },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "tile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tile",
+        "column",
+        "row",
+        "source",
+        "source_size",
+        "source_sha256",
+        "status",
+        "message",
+        "png"
+      ],
+      "properties": {
+        "tile": { "$ref": "#/$defs/tile_name" },
+        "column": { "type": "integer", "minimum": 0 },
+        "row": { "type": "integer", "minimum": 0 },
+        "source": {
+          "type": "string",
+          "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\x00)[\\s\\S]+\\.[pP][aA][aA]$"
+        },
+        "source_size": { "type": "integer", "minimum": 0 },
+        "source_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "status": { "type": "string", "enum": ["ok", "failed"] },
+        "message": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "null" }
+          ]
+        },
+        "png": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^tiles/(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\x00)[\\s\\S]+\\.png$"
+            },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}
