@@ -80,6 +80,27 @@ Use forward slashes and inner quotes as shown: backslashes in an unquoted path
 are lost. For now, a dry run with an external tool does not show the full
 command it would run.
 
+## Island census
+
+`census` makes one streaming pass over a WRP and writes one small JSON report;
+it never writes per-object placements. Use the same reader and spatial options
+as `wrp-placements`:
+
+```bash
+uv run python 01_extract/extract.py census \
+  --wrp PATH --reader-path PATH --output census.json \
+  --models-manifest PATH --unpacked-root DIR --tile NAME
+```
+
+The optional manifest supplies each model's conversion status; models not in it
+are `absent`. With `--unpacked-root`, the A3 resolver also records whether each
+model resolves. `--cell-size` defaults to the 480 m A1 shard size, and `--bbox`
+or `--tile` can restrict a sandbox run. The report contains summary transform
+statistics, model/group/category counts, unresolved categories, cell percentiles
+and busiest cells, and the most frequent models. It is validated before writing
+and contains no absolute paths or timestamps. `--dry-run` validates the inputs
+and prints the plan without writing; `--force` bypasses the output cache.
+
 ## Flags
 
 - `--bbox minX minZ maxX maxZ` — spatial filter in DayZ meters (X east, Z north).
