@@ -134,8 +134,8 @@ GitHub settings (human):
 
 Two machines (human):
 
-- [ ] Check the Windows machine for unpushed commits, uncommitted files and
-      stashes before merging today's branches.
+- [x] Check the Windows machine for unpushed commits, uncommitted files and
+      stashes before merging today's branches. Done on 2027-01-02: none found.
 
 ## Cadence
 
@@ -157,18 +157,22 @@ stated tolerance, a contract needs to change, or two agents need the same file.
 
 ### Windows machine (UE5, Blender, DayZ Tools)
 
-**To check:** this table was written on 2026-12-31 and has not been confirmed
-since. Go through it at that machine, then remove this note.
+Checked at that machine on 2027-01-02, item by item. Re-check after any
+install or update.
 
 | Item | State |
 |---|---|
-| UE 5.4.4, editor target builds | ready |
-| VS Build Tools (MSVC 14.38, SDK 22621) | ready |
+| UE 5.4.4, editor target builds | ready; the editor target builds from scratch with 0 warnings (checked on PR 13, `66d15ff`) |
+| VS Build Tools | ready: MSVC 14.38.33130 (the one UnrealBuildTool uses) and Windows SDK 22621. MSVC 14.44 is installed too and unused |
 | Blender 5.3.1 | ready |
-| `dayz-wrp-reader` clone | ready (outside the repo, pass `--reader-path`) |
-| DayZ Server files (`types.xml` etc.) | copied to `raw_data/cle/chernarusplus/` |
-| DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert. No P: drive mounted yet. Object Builder cannot open the game's binarized (ODOL) models; the Blender add-on route from B3 can (`docs/spikes/p3d-route.md`) |
-| Server target build | not possible with the launcher engine; use PIE dedicated server |
+| DayZ Object Builder add-on v5.1.2 | ready, outside the repo (`external/dzob-v5.1.2`). Enable it headless with `BLENDER_USER_SCRIPTS` pointing at its `blender_scripts` folder (`docs/spikes/p3d-route.md`) |
+| `dayz-wrp-reader` clone | ready, in `external/dayz-wrp-reader` beside the repo folder (pass `--reader-path`) |
+| DayZ Server files | `raw_data/cle/chernarusplus/` holds the five files the A2 parser reads: `db/types.xml`, `cfglimitsdefinition.xml`, `cfglimitsdefinitionuser.xml`, `mapgroupproto.xml`, `mapgrouppos.xml`. All are identical to the server install. It also holds files the parser does not read (`cfgeconomycore.xml`, `cfgspawnabletypes.xml`, and a flat copy of `types.xml`) |
+| DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert, and BankRev (`Bin\PboUtils`, the unpacker the route uses). No P: drive mounted yet. Object Builder cannot open the game's binarized (ODOL) models; the Blender add-on route from B3 can (`docs/spikes/p3d-route.md`) |
+| Python pipeline and tests | ready (`uv`); 87 tests pass |
+| `vibe` and `agy` CLIs | ready, signed in (each answered a one-word prompt). `vibe` is on the PATH. `agy` is on the system PATH but not in every shell (a tool shell started earlier misses it); call `%LOCALAPPDATA%\agy\bin\agy.exe` by full path |
+| `gh` | logged in |
+| Server target build | confirmed not possible: UnrealBuildTool reports "Server targets are not currently supported from this engine distribution". The repo has no Server target file either. Use a PIE dedicated server |
 
 ### Linux machine (no UE5, no Blender)
 
