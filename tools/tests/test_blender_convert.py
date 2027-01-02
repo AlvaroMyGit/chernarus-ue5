@@ -173,6 +173,7 @@ def make_conversion(tmp_path: Path, monkeypatch, models: list[str]) -> dict:
                     "objects_exported": 1,
                     "proxies_skipped": 1,
                     "proxy_names": ["proxy:synthetic"],
+                    "bounding_center_dayz": [0.0, 1.0, 0.0],
                     "vertex_count": 1,
                     "triangle_count": 1,
                     "bounds_ue_cm": {"min": [0, 0, 0], "max": [1, 2, 3]},
@@ -241,6 +242,44 @@ def test_axis_chain_matches_contract_for_nonsymmetric_vertices():
             for row in range(3)
         ]
         assert actual == pytest.approx(expected)
+
+
+def test_axis_chain_subtracts_the_bounding_centre_first():
+    """100 * M * (v_dayz - c), the rule in docs/contracts/mesh_axes.md."""
+    matrix = [[0, 0, 1], [1, 0, 0], [0, 1, 0]]
+    centre = (-0.194, 1.174, -0.348)
+    for vertex in ([1.0, 2.0, 3.0], [-4.0, 0.5, 6.0], [7.0, -2.0, 0.25]):
+        addon_blender = convert_blender.addon_to_dayz(vertex)
+        centred = convert_blender.remove_bounding_centre(addon_blender, centre)
+        baked = convert_blender.bake_vertex(centred)
+        actual = [100.0 * value for value in convert_blender.fbx_to_ue_metres(baked)]
+        shifted = [vertex[axis] - centre[axis] for axis in range(3)]
+        expected = [
+            100.0 * sum(matrix[row][column] * shifted[column] for column in range(3))
+            for row in range(3)
+        ]
+        assert actual == pytest.approx(expected)
+
+
+def test_a_zero_centre_changes_nothing():
+    vertex = (1.0, 2.0, 3.0)
+    assert convert_blender.remove_bounding_centre(vertex, (0.0, 0.0, 0.0)) == vertex
+
+
+def test_ok_entry_without_a_bounding_centre_is_refused():
+    entry = {
+        "model": model_path("dz", "a.p3d"), "status": "ok", "fbx": "fbx/dz/a.fbx", "message": None,
+        "lod": "Resolution 0", "objects_exported": 1, "proxies_skipped": 0, "proxy_names": [],
+        "bounding_center_dayz": None, "vertex_count": 1, "triangle_count": 1,
+        "bounds_ue_cm": {"min": [0, 0, 0], "max": [1, 1, 1]}, "material_slots": [],
+        "source_size": 1, "source_sha256": "0" * 64, "tool_version": "1.1.1",
+    }
+    with pytest.raises(Exception, match="bounding centre"):
+        blender_cli.ModelManifestEntry(**entry)
+    entry["bounding_center_dayz"] = [0.0, 0.0, 0.0]
+    assert blender_cli.ModelManifestEntry(**entry).status == "ok"
+    with pytest.raises(Exception, match="at least one vertex"):
+        blender_cli.ModelManifestEntry(**{**entry, "vertex_count": 0, "bounds_ue_cm": None})
 
 
 def test_list_counts_sorting_idempotence_and_schema(tmp_path):
@@ -495,3 +534,8 @@ def test_manifest_and_list_validate_against_shipped_schemas(tmp_path, monkeypatc
     )
     jsonschema.validate(manifest, manifest_schema)
 
+
+def test_blender_script_arguments_come_after_the_double_dash():
+    argv = ["blender.exe", "--background", "--python", "x.py", "--", "--chunk", "c.json"]
+    assert convert_blender.blender_script_args(argv) == ["--chunk", "c.json"]
+    assert convert_blender.blender_script_args(["x.py", "--chunk", "c.json"]) == ["--chunk", "c.json"]

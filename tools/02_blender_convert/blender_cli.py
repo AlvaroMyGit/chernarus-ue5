@@ -44,7 +44,7 @@ from paths import (
 )
 from resolve import UnpackedResolver
 
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.1"
 MANIFEST_FILENAME = "models_manifest.json"
 SUMMARY_FILENAME = "conversion_summary.json"
 MARKER_FILENAME = ".blender_convert.json"
@@ -85,6 +85,7 @@ class ModelManifestEntry(ContractModel):
     objects_exported: int = Field(ge=0)
     proxies_skipped: int = Field(ge=0)
     proxy_names: list[str]
+    bounding_center_dayz: Optional[list[FiniteFloat]] = Field(min_length=3, max_length=3)
     vertex_count: int = Field(ge=0)
     triangle_count: int = Field(ge=0)
     bounds_ue_cm: Optional[BoundsUE5]
@@ -133,6 +134,10 @@ class ModelManifestEntry(ContractModel):
         if self.status == "ok":
             if self.message is not None or self.fbx is None:
                 raise ValueError("ok entries need an FBX and a null message")
+            if self.vertex_count == 0 or self.bounds_ue_cm is None:
+                raise ValueError("ok entries need at least one vertex and bounds")
+            if self.bounding_center_dayz is None:
+                raise ValueError("ok entries need the model's bounding centre")
             if self.source_size is None or self.source_sha256 is None:
                 raise ValueError("ok entries need source size and SHA-256")
         else:

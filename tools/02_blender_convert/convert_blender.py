@@ -27,6 +27,33 @@ def addon_to_dayz(vertex: Sequence[float]) -> tuple[float, float, float]:
     return (x, z, y)
 
 
+def remove_bounding_centre(
+    vertex: Sequence[float], centre_dayz: Sequence[float]
+) -> tuple[float, float, float]:
+    """Undo the add-on's shift of every vertex by the model's bounding centre.
+
+    ``vertex`` is in the add-on's Blender frame, (x, z, y) of the DayZ frame, and
+    ``centre_dayz`` is the file's bounding centre in the DayZ frame.  Placement
+    positions refer to the centred frame (docs/contracts/mesh_axes.md).
+    """
+
+    x, y, z = (float(value) for value in vertex)
+    cx, cy, cz = (float(value) for value in centre_dayz)
+    return (x - cx, y - cz, z - cy)
+
+
+def read_bounding_centre(source: Path) -> tuple[float, float, float]:
+    """The bounding centre stored in a binarized p3d, in the DayZ frame."""
+
+    from DZObjectBuilder.io.data_p3d_odol import ODOL_File
+
+    with open(source, "rb") as handle:
+        centre = tuple(float(value) for value in ODOL_File.read(handle).bounding_center)
+    if len(centre) != 3 or not all(math.isfinite(value) for value in centre):
+        raise ValueError("bounding centre is not three finite numbers")
+    return centre  # type: ignore[return-value]
+
+
 def bake_vertex(vertex: Sequence[float]) -> tuple[float, float, float]:
     """Apply the contract's -90 degree Blender-Z rotation to one vertex."""
 
@@ -95,6 +122,7 @@ def empty_result(job: dict, status: str, message: Optional[str]) -> dict:
         "objects_exported": 0,
         "proxies_skipped": 0,
         "proxy_names": [],
+        "bounding_center_dayz": None,
         "vertex_count": 0,
         "triangle_count": 0,
         "bounds_ue_cm": None,
@@ -168,6 +196,15 @@ def _convert_one(bpy, mathutils, job: dict, unpacked_root: Path, out_dir: Path, 
         result["message"] = _short_error("import", error)
         return result
 
+    # A model is never converted without its bounding centre: without the
+    # shift, trees hang several metres above the ground.
+    try:
+        centre = read_bounding_centre(source)
+    except Exception as error:
+        result["message"] = _short_error("bounding centre", error)
+        return result
+    result["bounding_center_dayz"] = list(centre)
+
     try:
         proxy_objects = [
             obj
@@ -187,11 +224,16 @@ def _convert_one(bpy, mathutils, job: dict, unpacked_root: Path, out_dir: Path, 
 
         result["lod"] = lod_from_names(obj.name for obj in meshes)
         rotation = mathutils.Matrix.Rotation(-math.pi / 2, 4, "Z")
+        shift = mathutils.Matrix.Translation((-centre[0], -centre[2], -centre[1]))
         for obj in meshes:
-            obj.data.transform(rotation)
+            obj.data.transform(rotation @ shift)
             obj.data.update()
 
         vertices = [vertex.co for obj in meshes for vertex in obj.data.vertices]
+        if not vertices:
+            # The first LOD of some models (for example tents) holds no geometry.
+            result["message"] = "no vertices in the first LOD"
+            return result
         result["objects_exported"] = len(meshes)
         result["vertex_count"] = len(vertices)
         result["bounds_ue_cm"] = bounds_ue_cm(vertices)
@@ -246,8 +288,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def blender_script_args(argv: Sequence[str]) -> list[str]:
+    """The arguments after ``--``; Blender keeps its own options before it."""
+
+    arguments = list(argv)
+    return arguments[arguments.index("--") + 1 :] if "--" in arguments else arguments[1:]
+
+
 def main(argv: Optional[list[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    args = build_parser().parse_args(blender_script_args(sys.argv) if argv is None else argv)
     # These imports must remain inside the Blender entry point.
     import bpy
     import mathutils

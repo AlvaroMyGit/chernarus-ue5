@@ -56,6 +56,7 @@
         "objects_exported",
         "proxies_skipped",
         "proxy_names",
+        "bounding_center_dayz",
         "vertex_count",
         "triangle_count",
         "bounds_ue_cm",
@@ -73,6 +74,17 @@
         "objects_exported": { "type": "integer", "minimum": 0 },
         "proxies_skipped": { "type": "integer", "minimum": 0 },
         "proxy_names": { "type": "array", "items": { "type": "string" } },
+        "bounding_center_dayz": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            { "type": "null" }
+          ]
+        },
         "vertex_count": { "type": "integer", "minimum": 0 },
         "triangle_count": { "type": "integer", "minimum": 0 },
         "bounds_ue_cm": {

@@ -74,3 +74,15 @@ written. Input/usage errors return 2 with one stderr line.
 The pure helpers in `convert_blender.py` and `paths.py` do not import Blender,
 so axis math, naming, resolver behavior, caching, and subprocess recovery can
 be tested without Blender or game files.
+
+## Model origin
+
+A binarized p3d stores its vertices minus the model's bounding centre, and the
+Object Builder add-on adds that centre back on import. Placement positions refer
+to the centred frame, so the converter subtracts the centre again (before the axis
+rotation) and records it as `bounding_center_dayz` in the manifest. A model whose
+centre cannot be read is marked `failed`, and so is one whose first LOD has no
+vertices (three tents on the Cherno tile). See `docs/contracts/mesh_axes.md`.
+
+Measured on the Cherno tile: 700 of 703 models convert; 88% of all placed objects
+have their lowest point within 2 m of the terrain (67% without the centre rule).
