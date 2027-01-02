@@ -19,13 +19,15 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 ├── AGENTS.md                     # Architecture and coding rules, read by all agents
 ├── COLLABORATION.md              # Roles, branches, reviews, handoffs
 ├── LICENSE                       # MIT, for the code only
-├── docs/                         # WORKPLAN.md, briefs/, contracts/, spikes/
+├── docs/                         # WORKPLAN.md, briefs/, contracts/ (mesh_axes.md, ue_asset_paths.md), spikes/
 ├── .vibe/                        # Project-level Mistral Vibe settings
 ├── tools/                        # Offline Python pipeline (uv project, run from here)
 │   ├── 01_extract/               # WRP placements, terrain and Landscape export, PBO unpack wrapper
-│   ├── 02_blender_convert/       # (planned, slice A3) .p3d/.paa/.rvmat -> .fbx/.png
+│   ├── 02_blender_convert/       # .p3d -> .fbx in headless Blender, plus the models manifest (slice A3)
 │   ├── 03_coord_transform/       # config.py: the only place for axes, scales and encodings
 │   ├── 04_cle_parser/            # Loot economy XML -> validated JSON
+│   ├── 05_materials/             # .rvmat/.paa -> materials.json and PNG (A4), import_plan.json for Unreal (A5)
+│   ├── hooks/                    # Local pre-push hook that blocks game files (see tools/hooks/README.md)
 │   ├── schemas/                  # JSON schemas for the pipeline outputs
 │   └── tests/                    # pytest, runs without game files and without Unreal
 ├── raw_data/                     # GITIGNORED: the user's own DayZ files and raw dumps
@@ -33,7 +35,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 ├── external/                     # GITIGNORED: outside tools such as the Blender add-on
 └── ChernarusUE5/                 # Unreal Engine 5 C++ project root
     ├── Content/
-    │   ├── Python/               # Editor Python scripts (Landscape import, landmark check)
+    │   ├── Python/               # Editor Python scripts (Landscape import, landmark check, asset import, world assembly)
     │   ├── DataTables/           # GITIGNORED contents: loot tables imported from game data
     │   └── Maps/                 # GITIGNORED contents: levels built from game data
     └── Source/
@@ -51,7 +53,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 
 * **Python Version:** 3.11+ for standalone tools (use `uv` for fast virtual environments and dependency management); match UE5’s embedded Python interpreter (3.11 in UE 5.4+) for Editor scripts.
 * **Idempotency & Resumability:** Processing thousands of `.p3d` models and `.paa` textures takes hours. Every batch script must support `--dry-run`, `--tile NAME` or `--bbox minX minZ maxX maxZ` (for $1\text{ km} \times 1\text{ km}$ sandbox filtering), caching that falls back to a content hash, and multiprocessing where safe.
-* **Strict Schema Validation:** Every file the pipeline hands to UE5 (placement shards, landscape manifest, loot JSON, later `materials.json`) must be validated via `pydantic` or JSON Schema first.
+* **Strict Schema Validation:** Every file the pipeline hands to UE5 (placement shards, landscape manifest, loot JSON, `materials.json`, `import_plan.json`) must be validated via `pydantic` or JSON Schema first.
 
 ### Unreal Engine 5 C++ (`Source/`)
 
@@ -80,16 +82,17 @@ This is the long-term design. `docs/WORKPLAN.md` has the current status and who 
 
 `tools/01_extract/` dumps `.wrp` object placements to validated JSON, splits them into 480 m shards, and exports the heightmap and the index maps (surface, material, geography, sound). `--tile` and `--bbox` limit a run to a sandbox slice. Still missing: the satellite textures, which are `.paa` files and belong to Phase 2.
 
-### Phase 2: Headless Asset & PBR Material Pipeline (route proven, slice A3)
+### Phase 2: Headless Asset & PBR Material Pipeline (built: A3 meshes, A4 materials, A5 plan, B8 import)
 
-The route works for one model and is described in `docs/spikes/p3d-route.md`: `BankRev` unpacks the `.pbo`, headless Blender with the DayZ Object Builder add-on reads the `.p3d`, `ImageToPAA` and `CfgConvert` handle `.paa` and `.rvmat`.
+The route is described in `docs/spikes/p3d-route.md`: `BankRev` unpacks the `.pbo`, headless Blender with the DayZ Object Builder add-on reads the `.p3d`, `ImageToPAA` and `CfgConvert` handle `.paa` and `.rvmat`.
 
-1. Write the batch version in `tools/02_blender_convert/`, preserving LODs, collision hulls, and memory points where feasible.
+1. `tools/02_blender_convert/` converts the models of a tile in batch (first LOD only so far; collision hulls and memory points are not kept yet).
 2. Remap Bohemia shader channels into UE5 PBR textures:
    * `_co` $\rightarrow$ BaseColor (sRGB)
    * `_nohq` $\rightarrow$ DirectX Normal Map (verify Green channel orientation for UE5)
    * `_smdi` $\rightarrow$ Unpack Specular/Glossiness channels and repack into UE5 **ORM** (Red = Ambient Occlusion, Green = Roughness inverted from Gloss, Blue = Metallic).
-3. Write a UE5 Editor Python script (`Content/Python/import_assets.py`) to batch-import FBX meshes (enabling Nanite where appropriate) and instantiate Master Material Instances automatically.
+   `tools/05_materials/` does this offline (`materials.json`, PNG files) and writes `import_plan.json`, the list of textures, material instances and per-mesh slots that Unreal imports. The layouts of `_nohq` and `_smdi` are still to be checked in the editor.
+3. `Content/Python/import_assets.py` builds three master materials in code and executes the plan: `--plan FILE --png-root DIR [--fbx-root DIR] [--limit N] [--dry-run] [--replace]`. It imports the textures, creates the material instances, imports the FBX meshes at the paths of `docs/contracts/ue_asset_paths.md`, assigns their slots by index and reads a sample back. Nanite and collision settings are not done yet.
 
 ### Phase 3: World Partition, Terrain & Automated Assembly
 
@@ -131,5 +134,5 @@ These rules apply to every agent:
    * Any C++ gameplay feature (Inventory, Movement, GAS, Loot pickup) must account for Dedicated Server replication and be verifiable under `Net PktLag=100` without item duplication or rubber-banding.
 5. **Build & Test Commands:**
    * Python tests & schema validation: `cd tools && uv run pytest`
-   * Headless Blender conversion test (the script arrives with slice A3): `blender --background --python tools/02_blender_convert/convert_batch.py -- --tile chernogorsk_1km`
+   * Blender conversion: `cd tools && uv run python 02_blender_convert/blender_cli.py convert ...` (options in `tools/02_blender_convert/README.md`; it starts Blender headless itself)
    * UE5 C++ compilation: Use UnrealBuildTool (`ChernarusUE5Editor Win64 Development`) and ensure zero warnings on new modules before generating Editor Python bindings.
