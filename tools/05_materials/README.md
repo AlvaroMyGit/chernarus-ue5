@@ -224,3 +224,23 @@ before atomic writing. The survey is validated by its pydantic contract before
 writing. Existing v1 materials manifests are read only to protect partial-run
 checks and are replaced by v2 on a full conversion. Unreal material instances
 and master materials are a separate follow-up.
+
+## Unreal import plan
+
+From this directory, build the offline plan consumed by the Unreal importer:
+
+```bash
+python import_plan.py \
+  --models-manifest M \
+  --materials-dir A4OUT \
+  --output FILE
+```
+
+`--only MODEL ...` restricts the selected models and their materials;
+`--max-problem-ratio R` sets the problem threshold (default `0.02`), and
+`--dry-run` validates without writing. The versioned JSON contains sorted
+`textures`, `materials`, and `meshes` lists plus `summary.problems`. Missing
+PNGs/FBX files, unmatched or ambiguous slots, and asset-path collisions are
+reported without absolute paths; an excessive problem ratio exits with code 1 (as in the A3 and A4 commands).
+Mesh asset paths use the function in `assemble_world.py`, and the output is
+validated by `tools/schemas/import_plan.schema.json` before atomic writing.

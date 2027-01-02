@@ -32,14 +32,26 @@ def script():
 
 def test_parse_args_defaults_and_flags(script):
     options = script["parse_args"]([])
-    assert options == {"master_root": "/Game/Materials/Masters", "masters": True, "replace": False}
+    assert options == {"master_root": "/Game/Materials/Masters", "masters": True, "replace": False,
+                       "plan": None, "png_root": None, "limit": None, "dry_run": False}
     options = script["parse_args"](["--replace", "--no-masters", "--master-root", "/Game/Test/M"])
-    assert options == {"master_root": "/Game/Test/M", "masters": False, "replace": True}
+    assert options["master_root"] == "/Game/Test/M" and options["masters"] is False and options["replace"] is True
+
+
+def test_a_plan_turns_the_masters_step_off_unless_asked(script):
+    parse = script["parse_args"]
+    planned = parse(["--plan", "p.json", "--png-root", "out", "--limit", "40"])
+    assert planned["masters"] is False and planned["limit"] == 40
+    assert planned["plan"] == "p.json" and planned["png_root"] == "out"
+    assert parse(["--plan", "p.json", "--png-root", "out", "--masters"])["masters"] is True
 
 
 @pytest.mark.parametrize(
     "argv",
-    [["--nope"], ["--master-root"], ["--master-root", "Game/M"], ["--master-root", "/Game/M/"], ["--master-root", "/Game/a b"]],
+    [["--nope"], ["--master-root"], ["--master-root", "Game/M"], ["--master-root", "/Game/M/"], ["--master-root", "/Game/a b"],
+     ["--plan", "p.json"], ["--png-root", "out"], ["--limit", "5"], ["--dry-run"],
+     ["--plan", "p.json", "--png-root", "out", "--dry-run", "--masters"],
+     ["--plan", "p.json", "--png-root", "out", "--limit", "abc"], ["--plan", "p.json", "--png-root", "out", "--limit", "0"]],
 )
 def test_parse_args_rejects_bad_input(script, argv):
     with pytest.raises(SystemExit):
@@ -69,3 +81,316 @@ def test_constant_defaults_use_the_materials_json_encoding(script):
     ao, roughness, metallic, alpha = defaults["ORMConst"]
     assert (ao, metallic, alpha) == (1.0, 0.0, 1.0) and 0.0 < roughness < 1.0
     assert all(len(v) == 4 for v in defaults.values())
+
+
+def plan_dict(**changes):
+    value = {
+        "schema_version": 1,
+        "textures": [
+            {"png": "textures/a_bc.png", "asset_path": "/Game/Textures/a_bc", "kind": "bc", "srgb": True, "compression": "default"},
+            {"png": "textures/b_n.png", "asset_path": "/Game/Textures/b_n", "kind": "n", "srgb": False, "compression": "normalmap"},
+            {"png": "textures/c_orm.png", "asset_path": "/Game/Textures/c_orm", "kind": "orm", "srgb": False, "compression": "masks"},
+        ],
+        "materials": [
+            {"key": "k1", "asset_path": "/Game/Materials/Instances/MI_a", "master": "M_Chernarus_Opaque", "two_sided": False,
+             "shader": "Super", "base_color": {"texture": "/Game/Textures/a_bc"}, "normal": {"constant": [0.5, 0.5, 1.0, 1.0]},
+             "orm": {"default": True}},
+            {"key": "k2", "asset_path": "/Game/Materials/Instances/MI_b", "master": "M_Chernarus_Cutout", "two_sided": True,
+             "shader": "TreeAdv", "base_color": {"texture": "/Game/Textures/b_n"}, "normal": {"default": True}, "orm": None},
+        ],
+        "meshes": [],
+        "summary": {"problems": []},
+    }
+    value.update(changes)
+    return value
+
+
+def test_load_plan_accepts_a_good_plan_and_refuses_bad_ones(script, tmp_path):
+    import json
+
+    def write(value):
+        path = tmp_path / "plan.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    assert script["load_plan"](write(plan_dict()))["schema_version"] == 1
+    with pytest.raises(SystemExit):
+        script["load_plan"](write(plan_dict(schema_version=2)))
+    broken = plan_dict()
+    del broken["meshes"]
+    with pytest.raises(SystemExit):
+        script["load_plan"](write(broken))
+    with pytest.raises(SystemExit, match="collision"):
+        script["load_plan"](write(plan_dict(summary={"problems": ["asset path collision: /Game/Textures/a_bc"]})))
+    # unmatched slots are reported by the plan but do not stop the import
+    assert script["load_plan"](write(plan_dict(summary={"problems": ["model x slot 1: no material entry matched"]})))
+
+
+def test_select_plan_limits_materials_and_their_textures(script):
+    plan = plan_dict()
+    textures, materials = script["select_plan"](plan, None)
+    assert len(textures) == 3 and len(materials) == 2
+    textures, materials = script["select_plan"](plan, 1)
+    assert [m["key"] for m in materials] == ["k1"]
+    assert [t["asset_path"] for t in textures] == ["/Game/Textures/a_bc"]
+
+
+def test_split_asset_path_and_role_tables(script):
+    assert script["split_asset_path"]("/Game/Textures/x/y_bc") == ("/Game/Textures/x", "y_bc")
+    assert set(script["ROLE_PARAMETERS"]) == {"base_color", "normal", "orm"}
+    for texture_name, const_name, use_name in script["ROLE_PARAMETERS"].values():
+        assert texture_name in script["TEXTURE_PARAMETERS"] and const_name in script["VECTOR_PARAMETERS"]
+        assert use_name in script["SCALAR_PARAMETERS"]
+    assert set(script["COMPRESSION"]) == {"default", "normalmap", "masks"}
+
+
+# ---- the Unreal-facing functions, against a small fake of the unreal module ---------------
+
+class FakeAsset:
+    def __init__(self, path, name=None, properties=None):
+        self.path = path
+        self.name = name or path.rsplit("/", 1)[-1]
+        self.props = dict(properties or {})
+        self.scalars, self.vectors, self.textures = {}, {}, {}
+
+    def set_editor_property(self, key, value):
+        self.props[key] = value
+
+    def get_editor_property(self, key):
+        return self.props.get(key)
+
+    def get_name(self):
+        return self.name
+
+    def get_path_name(self):
+        return self.path + "." + self.name
+
+
+class FakeOverrides(FakeAsset):
+    def __init__(self):
+        super().__init__("overrides", properties={"override_two_sided": False, "two_sided": False})
+
+
+class FakeWorld:
+    """Records what the script does to the project."""
+
+    def __init__(self, existing=()):
+        self.assets = {path: FakeAsset(path) for path in existing}
+        self.calls = []
+        world = self
+
+        class Library:
+            @staticmethod
+            def does_asset_exist(path):
+                return path in world.assets
+
+            @staticmethod
+            def delete_asset(path):
+                world.calls.append(("delete", path))
+                world.assets.pop(path, None)
+                return True
+
+            @staticmethod
+            def save_asset(path):
+                world.calls.append(("save", path))
+
+        class Tools:
+            @staticmethod
+            def import_asset_tasks(tasks):
+                for task in tasks:
+                    path = task.props["destination_path"] + "/" + task.props["destination_name"]
+                    world.calls.append(("import", path))
+                    world.assets[path] = FakeAsset(path)
+
+            @staticmethod
+            def create_asset(name, folder, cls, factory):
+                path = folder + "/" + name
+                world.calls.append(("create", path))
+                asset = FakeAsset(path, properties={"base_property_overrides": FakeOverrides()})
+                world.assets[path] = asset
+                return asset
+
+        class Mel:
+            @staticmethod
+            def set_material_instance_texture_parameter_value(instance, name, texture):
+                instance.textures[name] = texture
+
+            @staticmethod
+            def set_material_instance_scalar_parameter_value(instance, name, value):
+                instance.scalars[name] = value
+
+            @staticmethod
+            def set_material_instance_vector_parameter_value(instance, name, value):
+                instance.vectors[name] = value
+
+            @staticmethod
+            def clear_all_material_instance_parameters(instance):
+                world.calls.append(("clear", instance.path))
+                instance.scalars.clear()
+                instance.vectors.clear()
+                instance.textures.clear()
+
+            @staticmethod
+            def update_material_instance(instance):
+                world.calls.append(("update", instance.path))
+
+        class Task(FakeAsset):
+            def __init__(self):
+                super().__init__("task")
+
+        self.namespace = dict(
+            EditorAssetLibrary=Library,
+            AssetToolsHelpers=SimpleNamespace(get_asset_tools=lambda: Tools),
+            AssetImportTask=Task,
+            MaterialEditingLibrary=Mel,
+            MaterialInstanceConstant=object,
+            MaterialInstanceConstantFactoryNew=lambda: object(),
+            LinearColor=lambda *channels: SimpleNamespace(r=channels[0], g=channels[1], b=channels[2], a=channels[3]),
+            TextureCompressionSettings=SimpleNamespace(TC_DEFAULT="default", TC_NORMALMAP="normalmap", TC_MASKS="masks"),
+            load_asset=lambda path: world.assets.get(path),
+            log=lambda message: None,
+        )
+
+    def verbs(self, *names):
+        return [call for call in self.calls if call[0] in names]
+
+
+@pytest.fixture
+def world(script, monkeypatch):
+    def make(existing=()):
+        fake = FakeWorld(existing)
+        for key, value in fake.namespace.items():
+            monkeypatch.setattr(script["unreal"], key, value, raising=False)
+        return fake
+
+    return make
+
+
+PLAN_TEXTURES = [
+    {"png": "textures/a_bc.png", "asset_path": "/Game/Textures/a_bc", "kind": "bc", "srgb": True, "compression": "default"},
+    {"png": "textures/b_n.png", "asset_path": "/Game/Textures/b_n", "kind": "n", "srgb": False, "compression": "normalmap"},
+]
+MASTER_PATHS = ["/Game/Materials/Masters/" + name for name in ("M_Chernarus_Opaque", "M_Chernarus_Cutout", "M_Chernarus_Blend")]
+
+
+def plan_materials():
+    return [
+        {"key": "k1", "asset_path": "/Game/Materials/Instances/MI_a", "master": "M_Chernarus_Opaque", "two_sided": False,
+         "base_color": {"texture": "/Game/Textures/a_bc"}, "normal": {"constant": [0.5, 0.5, 1.0, 1.0]}, "orm": {"default": True}},
+        {"key": "k2", "asset_path": "/Game/Materials/Instances/MI_b", "master": "M_Chernarus_Opaque", "two_sided": True,
+         "base_color": {"texture": "/Game/Textures/b_n"}, "normal": None, "orm": None},
+    ]
+
+
+def write_pngs(root):
+    for entry in PLAN_TEXTURES:
+        target = root / entry["png"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"png")
+
+
+def test_import_textures_skips_existing_and_never_deletes(script, world, tmp_path):
+    write_pngs(tmp_path)
+    fake = world(existing=["/Game/Textures/a_bc"])
+    imported, skipped, problems = script["import_textures"](PLAN_TEXTURES, tmp_path, replace=False)
+    assert (imported, skipped, problems) == (1, 1, [])
+    assert fake.verbs("import") == [("import", "/Game/Textures/b_n")]
+    assert not fake.verbs("delete")
+
+
+def test_import_textures_with_replace_overwrites_in_place(script, world, tmp_path):
+    write_pngs(tmp_path)
+    fake = world(existing=["/Game/Textures/a_bc", "/Game/Textures/b_n"])
+    imported, skipped, problems = script["import_textures"](PLAN_TEXTURES, tmp_path, replace=True)
+    assert (imported, skipped, problems) == (2, 0, [])
+    assert len(fake.verbs("import")) == 2
+    assert not fake.verbs("delete")  # a texture that instances use must not be deleted
+    assert fake.assets["/Game/Textures/b_n"].props["srgb"] is False
+
+
+def test_import_textures_reports_a_missing_png_without_importing_it(script, world, tmp_path):
+    fake = world()
+    imported, skipped, problems = script["import_textures"](PLAN_TEXTURES, tmp_path, replace=False)
+    assert imported == 0 and len(problems) == 2 and "missing PNG" in problems[0]
+    assert not fake.verbs("import", "create")
+
+
+def test_create_instances_skips_existing_without_replace(script, world):
+    fake = world(existing=MASTER_PATHS + ["/Game/Materials/Instances/MI_a", "/Game/Textures/a_bc", "/Game/Textures/b_n"])
+    created, skipped, problems = script["create_instances"](plan_materials(), "/Game/Materials/Masters", replace=False)
+    assert (created, skipped, problems) == (1, 1, [])
+    assert fake.verbs("create") == [("create", "/Game/Materials/Instances/MI_b")]
+    assert not fake.verbs("delete", "clear")
+
+
+def test_create_instances_replace_updates_in_place(script, world):
+    fake = world(existing=MASTER_PATHS + ["/Game/Materials/Instances/MI_a", "/Game/Textures/a_bc", "/Game/Textures/b_n"])
+    fake.assets["/Game/Materials/Instances/MI_a"].set_editor_property("base_property_overrides", FakeOverrides())
+    created, skipped, problems = script["create_instances"](plan_materials(), "/Game/Materials/Masters", replace=True)
+    assert (created, skipped, problems) == (2, 0, [])
+    assert not fake.verbs("delete")  # meshes will reference the instance: it must be kept
+    assert ("clear", "/Game/Materials/Instances/MI_a") in fake.calls
+    assert fake.verbs("create") == [("create", "/Game/Materials/Instances/MI_b")]
+
+
+def test_create_instances_sets_roles_and_the_two_sided_override_only_when_needed(script, world):
+    fake = world(existing=MASTER_PATHS + ["/Game/Textures/a_bc", "/Game/Textures/b_n"])
+    script["create_instances"](plan_materials(), "/Game/Materials/Masters", replace=False)
+    first = fake.assets["/Game/Materials/Instances/MI_a"]
+    assert first.textures["BaseColorTex"] is fake.assets["/Game/Textures/a_bc"] and first.scalars["UseBaseColorTex"] == 1.0
+    assert first.vectors["NormalConst"].b == 1.0 and first.scalars["UseNormalTex"] == 0.0
+    assert "ORMTex" not in first.textures and "UseORMTex" not in first.scalars  # default role: master's own
+    assert first.props["base_property_overrides"].props["override_two_sided"] is False
+    second = fake.assets["/Game/Materials/Instances/MI_b"]  # the Opaque master is one sided, the plan wants two
+    assert second.props["base_property_overrides"].props["override_two_sided"] is True
+    assert second.props["base_property_overrides"].props["two_sided"] is True
+
+
+def test_create_instances_refuses_when_a_master_is_missing(script, world):
+    world(existing=MASTER_PATHS[:2])
+    with pytest.raises(SystemExit, match="masters"):
+        script["create_instances"](plan_materials(), "/Game/Materials/Masters", replace=False)
+
+
+def test_a_texture_that_is_not_imported_is_a_problem_not_a_crash(script, world):
+    world(existing=MASTER_PATHS)
+    created, _, problems = script["create_instances"](plan_materials()[:1], "/Game/Materials/Masters", replace=False)
+    assert created == 1 and any("is not imported" in problem for problem in problems)
+
+
+def test_dry_run_writes_nothing_and_reports_problems(script, world, tmp_path):
+    write_pngs(tmp_path)
+    fake = world(existing=MASTER_PATHS + ["/Game/Textures/a_bc", "/Game/Materials/Instances/MI_a"])
+    problems = script["dry_run_report"](PLAN_TEXTURES, plan_materials(), tmp_path, "/Game/Materials/Masters", replace=False)
+    assert problems == []
+    assert not fake.verbs("import", "create", "delete", "save", "clear", "update")
+    (tmp_path / "textures" / "a_bc.png").unlink()
+    fake = world(existing=MASTER_PATHS[:2])
+    problems = script["dry_run_report"](PLAN_TEXTURES, plan_materials(), tmp_path, "/Game/Materials/Masters", replace=False)
+    assert any("missing PNG" in problem for problem in problems) and any("does not exist" in problem for problem in problems)
+    assert not fake.calls
+
+
+def built_instance(fake, plan_material, *, parent_path, override=None, parent_two_sided=False):
+    parent = FakeAsset(parent_path, properties={"two_sided": parent_two_sided})
+    overrides = FakeOverrides()
+    if override is not None:
+        overrides.props.update(override_two_sided=True, two_sided=override)
+    instance = FakeAsset(plan_material["asset_path"], properties={"parent": parent, "base_property_overrides": overrides})
+    fake.assets[plan_material["asset_path"]] = instance
+    return instance
+
+
+def test_check_imports_compares_the_effective_two_sided_and_the_master_folder(script, world):
+    materials = [dict(plan_materials()[1], base_color=None)]  # the plan wants two sided
+    want_parent = "/Game/Materials/Masters/M_Chernarus_Opaque"
+
+    def problems_for(**kwargs):
+        fake = world()
+        built_instance(fake, materials[0], **kwargs)
+        return script["check_imports"]([], materials, "/Game/Materials/Masters")
+
+    assert problems_for(parent_path=want_parent, override=True) == []
+    assert problems_for(parent_path=want_parent, override=None)  # no override and a one-sided master: mismatch
+    assert problems_for(parent_path=want_parent, override=None, parent_two_sided=True) == []
+    assert any("wrong parent" in problem for problem in problems_for(parent_path="/Game/Other/M_Chernarus_Opaque", override=True))
