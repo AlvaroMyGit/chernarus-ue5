@@ -424,3 +424,40 @@ def test_acceptance_7_cli_script_from_own_folder_and_dry_run(tmp_path):
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["dry_run"] is True
     assert not output.exists()
+
+
+def test_slot_only_materials_from_a4_round_3(tmp_path):
+    """`<texture>|-` and `const:...|-` keys (rvmat null) are planned and matched like the others."""
+    tex_slot = "P3D: plain_co.paa :: default.rvmat"
+    const_slot = "P3D: #(argb,8,8,3)color(0.5,0.5,0.5,1.0,co) :: missing.rvmat"
+    tex_key = "dz/synthetic/plain_co.paa|-"
+    const_key = "const:0.5,0.5,0.5,1.0|-"
+    png = "textures/dz/synthetic/plain_co_bc.png"
+    tex_name, tex_entry = material(tex_key, None, [tex_slot], base_color={"png": png}, alpha="cutout")
+    const_name, const_entry = material(const_key, None, [const_slot], base_color={"constant": [0.5, 0.5, 0.5, 1.0]})
+    case = make_case(
+        tmp_path,
+        models=[model_row(MODEL, [tex_slot, const_slot])],
+        materials=[(const_name, const_entry), (tex_name, tex_entry)],
+        texture_rows=[texture_row("dz/synthetic/plain_co.paa", ["bc"])],
+    )
+    plan = import_plan.build_import_plan(case["models"], case["materials_dir"])
+    assert plan["meshes"][0]["slots"] == [tex_key, const_key]
+    assert not plan["summary"]["problems"]
+    rows = {row["key"]: row for row in plan["materials"]}
+    assert rows[tex_key]["master"] == "M_Chernarus_Cutout"
+    assert rows[tex_key]["asset_path"].startswith("/Game/Materials/Instances/MI_plain_co_")
+    assert rows[const_key]["asset_path"].startswith("/Game/Materials/Instances/MI_const_")
+    assert rows[const_key]["base_color"] == {"constant": [0.5, 0.5, 0.5, 1.0]}
+    jsonschema.validate(plan, json.loads((TOOLS_DIR / "schemas" / "import_plan.schema.json").read_text()))
+
+
+def test_a_bar_material_key_needs_a_slot_and_a_null_rvmat(tmp_path):
+    name, entry = material("-|-", None, ["P3D: x"])
+    case = make_case(tmp_path, models=[model_row(MODEL, ["P3D: x"])], materials=[(name, entry)], texture_rows=[])
+    with pytest.raises(ValueError, match="null rvmat"):
+        import_plan.build_import_plan(case["models"], case["materials_dir"])
+    name, entry = material("dz/synthetic/x_co.paa|-", "dz/synthetic/x.rvmat", ["P3D: x"])
+    case = make_case(tmp_path / "two", models=[model_row(MODEL, ["P3D: x"])], materials=[(name, entry)], texture_rows=[])
+    with pytest.raises(ValueError, match="null rvmat"):
+        import_plan.build_import_plan(case["models"], case["materials_dir"])

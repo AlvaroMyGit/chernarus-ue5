@@ -116,12 +116,20 @@ def _kind_from_png(png: str, role: Optional[str] = None) -> Optional[str]:
 def material_asset_path(key: str, rvmat: Optional[str] = None) -> str:
     """Return a bounded, keyed material-instance asset path."""
 
+    if key.count("|") != 1:
+        raise ValueError("material key must contain one rvmat separator")
+    slot_part, key_rvmat = key.split("|", 1)
     if rvmat is None:
-        if key.count("|") != 1:
-            raise ValueError("material key must contain one rvmat separator")
-        rvmat = key.split("|", 1)[1]
-    stem = rvmat.replace("\\", "/").rsplit("/", 1)[-1]
-    stem = re.sub(r"\.rvmat$", "", stem, flags=re.IGNORECASE)
+        rvmat = key_rvmat
+    if rvmat in ("", "-"):
+        # a slot-only material (round 3 of A4): there is no rvmat, so name it after the
+        # slot texture, or "const" for a generated colour; the key hash keeps it unique
+        name = "const" if slot_part.casefold().startswith("const:") else slot_part
+        stem = name.replace("\\", "/").rsplit("/", 1)[-1]
+        stem = re.sub(r"\.paa$", "", stem, flags=re.IGNORECASE)
+    else:
+        stem = rvmat.replace("\\", "/").rsplit("/", 1)[-1]
+        stem = re.sub(r"\.rvmat$", "", stem, flags=re.IGNORECASE)
     stem = _sanitise_asset_text(stem).replace("/", "_") or "material"
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
     suffix = "_" + digest
@@ -229,14 +237,20 @@ def _load_materials(materials_dir: Path) -> dict[str, dict]:
                 raise ValueError("constant material key has a non-finite channel")
         else:
             canonical_path(slot_part, "material key slot", suffix=".paa")
-        key_rvmat_normalized = canonical_path(
-            key_rvmat, "material key rvmat", suffix=".rvmat"
-        )
-        rvmat = canonical_path(
-            raw.get("rvmat", key_rvmat), "material rvmat", suffix=".rvmat"
-        )
-        if rvmat != key_rvmat_normalized:
-            raise ValueError("material key and entry rvmat differ")
+        if key_rvmat == "-":
+            # slot-only material: the entry must say rvmat null, and the key needs a slot part
+            if slot_part == "-" or raw.get("rvmat") is not None:
+                raise ValueError("a '|-' material key needs a slot texture or constant and a null rvmat")
+            rvmat = None
+        else:
+            key_rvmat_normalized = canonical_path(
+                key_rvmat, "material key rvmat", suffix=".rvmat"
+            )
+            rvmat = canonical_path(
+                raw.get("rvmat", key_rvmat), "material rvmat", suffix=".rvmat"
+            )
+            if rvmat != key_rvmat_normalized:
+                raise ValueError("material key and entry rvmat differ")
         models = raw.get("models", [])
         if not isinstance(models, list) or any(not isinstance(model, str) for model in models):
             raise ValueError("material models must be a list of paths")
@@ -519,7 +533,7 @@ def build_import_plan(
         material_rows.append(
             {
                 "key": key,
-                "asset_path": material_asset_path(key, entry["rvmat"]),
+                "asset_path": material_asset_path(key, entry["rvmat"] or "-"),
                 "master": MASTER_MATERIALS[entry["alpha"]],
                 "two_sided": entry["two_sided"],
                 "shader": entry["shader"],
