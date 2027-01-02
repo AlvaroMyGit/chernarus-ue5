@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/classname_model_map.schema.json",
+  "title": "CLE group to model path map",
+  "type": "object",
+  "patternProperties": {
+    "^.*$": {"type": "string", "minLength": 1}
+  },
+  "additionalProperties": false
+}
