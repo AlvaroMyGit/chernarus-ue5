@@ -126,6 +126,7 @@ def cmd_landscape(args: argparse.Namespace) -> dict:
         tiles=tiles,
         dry_run=args.dry_run,
         force=args.force,
+        full_map=args.full_map,
     )
 
 
@@ -247,8 +248,13 @@ def build_parser() -> argparse.ArgumentParser:
     landscape.add_argument(
         "--size",
         type=int,
-        default=DEFAULT_SIZE,
-        help=f"Landscape vertex count per side (default {DEFAULT_SIZE})",
+        default=None,
+        help=f"Landscape vertex count per side (default {DEFAULT_SIZE}; 2080 with --full-map)",
+    )
+    landscape.add_argument(
+        "--full-map",
+        action="store_true",
+        help="export the whole map (needs a 'heightmap' export without --bbox) as a 2080 vertex Landscape",
     )
     landscape.add_argument(
         "--center",

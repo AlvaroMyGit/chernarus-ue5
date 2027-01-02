@@ -16,18 +16,25 @@ LANDSCAPE_ORIGIN_OFFSET_Z = 0.0
 # Keeping the actor Z scale and this encoding fixed means any two tiles share
 # one encoding and stitch without per-tile rescaling.  Sea level (0 m) maps to
 # v = 32768, so the actor sits at Z = LANDSCAPE_ORIGIN_OFFSET_Z.
-LANDSCAPE_Z_SCALE = 200.0
+# Version 2 (scale 250) holds -640 m to +640 m in steps of 1.95 cm. Version 1 (scale 200)
+# held only -512 m to +512 m, and the full map runs from -231.8 m to +550.4 m.
+LANDSCAPE_Z_SCALE = 250.0
 LANDSCAPE_HEIGHT_MID = 32768
 # Elevation (m) of sample value 0 and meters per sample step.
 HEIGHT_SCALE_M = LANDSCAPE_Z_SCALE / (METERS_TO_CM * 128.0)
 HEIGHT_MIN_M = -LANDSCAPE_HEIGHT_MID * HEIGHT_SCALE_M
 HEIGHT_MAX_M = HEIGHT_MIN_M + 65535 * HEIGHT_SCALE_M
 # Bump when the encoding above changes so stale cached exports are rejected.
-HEIGHT_ENCODING_ID = "ue-landscape-z200-mid32768-v1"
+HEIGHT_ENCODING_ID = "ue-landscape-z250-mid32768-v2"
 
 # Landscape sizes the importer supports, in vertices per side (N * 63 + 1).
 # ChernarusLandscapeLibrary.cpp mirrors this list; a test compares the two.
-LANDSCAPE_VALID_SIZES = (127, 253, 505, 1009, 2017, 4033)
+# 2080 = 33 components: the whole map at its native 7.5 m spacing. The source has 2048
+# samples (2047 quads); 33 components of 63 quads is the smallest whole number of
+# components that covers them, so no resampling is needed. The extra 32 vertices on the
+# north and east edges lie outside the map and repeat the last row and column.
+LANDSCAPE_FULL_MAP_SIZE = 2080
+LANDSCAPE_VALID_SIZES = (127, 253, 505, 1009, 2017, LANDSCAPE_FULL_MAP_SIZE, 4033)
 
 
 def dayz_to_ue5(

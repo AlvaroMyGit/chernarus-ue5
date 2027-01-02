@@ -16,10 +16,10 @@ from transform import config as coord_config
 CELL = 7.5
 
 
-def make_terrain(tmp_path, rows=130, columns=140, col0=100, row0=40):
+def make_terrain(tmp_path, rows=130, columns=140, col0=100, row0=40, row_step=1.0, col_step=0.25):
     """Synthetic terrain export whose elevation encodes its own (row, col)."""
     row_index, col_index = np.indices((rows, columns))
-    elevation = (row_index * 1.0 + col_index * 0.25).astype(np.float32)  # all < 512 m
+    elevation = (row_index * row_step + col_index * col_step).astype(np.float32)  # keep below 640 m
     terrain = tmp_path / "terrain"
     terrain.mkdir()
     np.save(terrain / "heightmap.npy", elevation)
@@ -75,7 +75,9 @@ def test_encoding_constants_match_unreal_decode():
     assert (v - 32768) / 128 * coord_config.LANDSCAPE_Z_SCALE == pytest.approx(
         decode(np.array([v]))[0] * coord_config.METERS_TO_CM
     )
-    assert coord_config.HEIGHT_MIN_M == pytest.approx(-512.0)
+    assert coord_config.HEIGHT_MIN_M == pytest.approx(-640.0)
+    # The full map (-231.8 m to +550.4 m) must fit with room to spare.
+    assert coord_config.HEIGHT_MIN_M < -231.8 and coord_config.HEIGHT_MAX_M > 550.4
 
 
 def test_window_is_transposed_to_ue_orientation(tmp_path):
@@ -179,3 +181,58 @@ def test_cli_tile_center_and_dry_run(tmp_path, capsys):
     assert report["command"] == "landscape"
     assert report["center_dayz_m"] == [170 * CELL, 105 * CELL]
     assert not (tmp_path / "out").exists()
+
+
+def make_full_map_terrain(tmp_path):
+    """The whole map: 2048 x 2048 samples from the origin, a gentle slope that stays in range."""
+    return make_terrain(tmp_path, rows=2048, columns=2048, col0=0, row0=0, row_step=0.2, col_step=0.05)
+
+
+def test_full_map_is_one_native_window_padded_on_the_north_and_east_edges(tmp_path):
+    terrain, elevation = make_full_map_terrain(tmp_path)
+    output = tmp_path / "landscape"
+    report = landscape.run_landscape(terrain, output, full_map=True)
+    assert report["size"] == coord_config.LANDSCAPE_FULL_MAP_SIZE == 2080
+
+    manifest = LandscapeManifest.model_validate_json(
+        (output / "landscape_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest.size == 2080 and manifest.quads == 2079 and (2080 - 1) % 63 == 0
+    assert manifest.window_cells == [0, 0] and manifest.origin_dayz_m == [0.0, 0.0]
+    assert manifest.padding_cells == [32, 32]
+    assert manifest.cell_size_m == CELL  # native spacing: no resampling
+    assert manifest.location_ue_cm == pytest.approx([0.0, 0.0, coord_config.LANDSCAPE_ORIGIN_OFFSET_Z])
+    assert manifest.scale_ue == pytest.approx([750.0, 750.0, coord_config.LANDSCAPE_Z_SCALE])
+    assert manifest.min_elevation_m == pytest.approx(float(elevation.min()))
+    assert manifest.max_elevation_m == pytest.approx(float(elevation.max()))
+    # The map centre (7680 m, 7680 m) is sample 1024 on both axes.
+    assert manifest.center_dayz_m == [7680.0, 7680.0]
+
+    raw = np.frombuffer((output / "landscape_heightmap.r16").read_bytes(), dtype="<u2").reshape(2080, 2080)
+    heights = decode(raw)
+    # Image row = east (source column), image column = north (source row).
+    for east_i, north_i in [(0, 0), (2047, 0), (0, 2047), (1000, 17), (2047, 2047)]:
+        assert heights[east_i, north_i] == pytest.approx(elevation[north_i, east_i], abs=0.02)
+    # Padding repeats the last north row and the last east column.
+    assert heights[0, 2060] == pytest.approx(heights[0, 2047], abs=1e-9)
+    assert heights[2070, 5] == pytest.approx(heights[2047, 5], abs=1e-9)
+    assert heights[2079, 2079] == pytest.approx(heights[2047, 2047], abs=1e-9)
+
+
+def test_full_map_refuses_a_cropped_export_and_conflicting_options(tmp_path):
+    terrain, _ = make_terrain(tmp_path)  # a 1 km style crop, not the whole map
+    with pytest.raises(ValueError, match="whole map"):
+        landscape.run_landscape(terrain, tmp_path / "out", full_map=True)
+    with pytest.raises(ValueError, match="cannot be combined"):
+        landscape.run_landscape(terrain, tmp_path / "out", full_map=True, center=[10.0, 10.0])
+    with pytest.raises(ValueError, match="uses size 2080"):
+        landscape.run_landscape(terrain, tmp_path / "out", full_map=True, size=2017)
+
+
+def test_full_map_dry_run_reports_the_padding_and_writes_nothing(tmp_path):
+    terrain, _ = make_full_map_terrain(tmp_path)
+    output = tmp_path / "landscape"
+    report = landscape.run_landscape(terrain, output, full_map=True, dry_run=True)
+    assert report["dry_run"] is True and report["full_map"] is True
+    assert report["padding_cells"] == [32, 32] and report["size"] == 2080
+    assert not output.exists()

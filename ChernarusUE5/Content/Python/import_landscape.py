@@ -36,11 +36,11 @@ from pathlib import Path
 import unreal
 
 LABEL = "Chernarus_Landscape"
-EXPECTED_ENCODING = "ue-landscape-z200-mid32768-v1"
-EXPECTED_Z_SCALE = 200.0
+EXPECTED_ENCODING = "ue-landscape-z250-mid32768-v2"
+EXPECTED_Z_SCALE = 250.0
 SAMPLE_COUNT = 20
 EDGE_NUDGE_CM = 0.05  # keeps the informational edge samples inside the last cell
-TOLERANCE_CM = 0.5  # one height step is 200 / 128 = 1.5625 cm; interior sampling is exact at vertices
+TOLERANCE_CM = 0.5  # one height step is 250 / 128 = 1.953 cm; interior sampling is exact at vertices
 
 
 def log(message):

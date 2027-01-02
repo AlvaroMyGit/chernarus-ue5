@@ -82,7 +82,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | done |
 | B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | done (PR 21). All nine Cherno shards, 700 real meshes from A3 plus 3 placeholders; 214 of 214 sampled instances match. Asset paths: `docs/contracts/ue_asset_paths.md` |
 | B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | ready (A2 done) |
-| B4b | Full-map terrain | `claude/full-map-terrain` | whole-island Landscape (2048 samples at 7.5 m, -232 to +550 m) in a World Partition level with a simple height-tinted material. Needs a new height encoding (the current one clips above 512 m) and a full-map exporter | wip |
+| B4b | Full-map terrain | `claude/full-map-terrain` | whole island as one Landscape: 2080 x 2080 vertices at the native 7.5 m (33 components, no resampling; the last 32 vertices on the north and east edges lie outside the map), height encoding v2 (Z scale 250, -640 to +640 m, because the map reaches +550 m), 81 always-loaded World Partition streaming proxies, height-tinted material. `extract.py landscape --full-map`, `Content/Python/build_full_terrain.py`, `UChernarusLandscapeLibrary::PartitionLandscape`. Checked in the editor: all 4,326,400 vertices read back exactly, 45 collision samples within 0.23 cm, level reopens with all 81 proxies | done (this PR) |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
 
@@ -193,6 +193,7 @@ install or update.
 - Bulk `.p3d` conversion is proven on the Cherno tile only (700 of 703 models,
   first LOD only, no materials). The full map has thousands more models and
   needs the same archives unpacked (about 8 GB for the Cherno tile's 26).
-- Full-map Landscape size is undecided (2017 or 4033 vertices); not needed for
-  the sandbox.
+- The full-map Landscape has no textures, roads or water yet, and its 81 proxies are
+  always loaded (`--streamed` switches that off). Decide streaming when object
+  density needs it.
 - Gameplay C++ must pass the `Net PktLag=100` check before merge (`AGENTS.md`).

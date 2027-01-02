@@ -105,15 +105,15 @@ def test_terrain_export_validates_manifest_and_cache(tmp_path, monkeypatch):
     assert manifest["heightmap"]["max_m"] == 50
     # Fixed global encoding: independent of the crop's own min/max.
     assert manifest["schema_version"] == 2
-    assert manifest["heightmap"]["png_scale_m"] == pytest.approx(1 / 64)
-    assert manifest["heightmap"]["png_min_m"] == pytest.approx(-512.0)
+    assert manifest["heightmap"]["png_scale_m"] == pytest.approx(250 / 12800)
+    assert manifest["heightmap"]["png_min_m"] == pytest.approx(-640.0)
     assert manifest["heightmap"]["height_encoding"] == coord_config.HEIGHT_ENCODING_ID
     assert len(manifest["source_sha256"]) == 64
     np.testing.assert_array_equal(np.load(output / "heightmap.npy"), [[0, 10], [40, 50]])
     np.testing.assert_array_equal(np.load(output / "surface_index.npy"), [[0, 1], [4, 5]])
     np.testing.assert_array_equal(np.load(output / "material_index.npy"), [[1]])
-    # value = 32768 + elevation_m * 64, rows flipped north-up
-    assert read_png(output / "heightmap.png").tolist() == [[35328, 35968], [32768, 33408]]
+    # value = 32768 + elevation_m * 51.2 (250 / 12800 m per step), rows flipped north-up
+    assert read_png(output / "heightmap.png").tolist() == [[34816, 35328], [32768, 33280]]
     assert read_png(output / "surface_index.png").tolist() == [[4, 5], [0, 1]]
     assert read_png(output / "material_index.png").tolist() == [[1]]
 
@@ -128,13 +128,13 @@ def test_terrain_export_validates_manifest_and_cache(tmp_path, monkeypatch):
 
 
 def test_encode_heights_is_global_and_rejects_out_of_range():
-    low = wrp_terrain.encode_heights(np.array([[0.0, 1.0]], dtype=np.float32))
+    low = wrp_terrain.encode_heights(np.array([[0.0, 2.5]], dtype=np.float32))
     high = wrp_terrain.encode_heights(np.array([[0.0, 100.0]], dtype=np.float32))
     assert low[0, 0] == high[0, 0] == 32768  # same value regardless of the crop's max
-    assert low[0, 1] == 32768 + 64
-    assert wrp_terrain.encode_heights(np.array([[-512.0, 511.984375]])).tolist() == [[0, 65535]]
+    assert low[0, 1] == 32768 + 128  # 2.5 m is exactly 128 steps of 250 / 12800 m
+    assert wrp_terrain.encode_heights(np.array([[-640.0, 639.98046875]])).tolist() == [[0, 65535]]
     with pytest.raises(ValueError, match="outside the encodable range"):
-        wrp_terrain.encode_heights(np.array([[600.0]]))
+        wrp_terrain.encode_heights(np.array([[700.0]]))
     with pytest.raises(ValueError, match="non-finite"):
         wrp_terrain.encode_heights(np.array([[np.nan]]))
 

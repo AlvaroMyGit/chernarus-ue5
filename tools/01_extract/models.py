@@ -151,6 +151,8 @@ class LandscapeManifest(BaseModel):
     quads: int
     cell_size_m: float
     window_cells: List[int] = Field(min_length=2, max_length=2)
+    # Extra vertices [columns, rows] appended on the east and north edges by --full-map.
+    padding_cells: List[int] = Field(default=[0, 0], min_length=2, max_length=2)
     origin_dayz_m: List[float] = Field(min_length=2, max_length=2)
     extent_m: float
     location_ue_cm: List[float] = Field(min_length=3, max_length=3)
