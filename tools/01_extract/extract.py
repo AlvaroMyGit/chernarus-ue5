@@ -4,6 +4,7 @@
 Subcommands:
   wrp-placements  Dump .wrp object placements to raw JSON via an external
                   OPRW reader, with optional DayZ-meter bbox filtering.
+  census      Stream a .wrp into a small island census report.
   placements  Raw .wrp placements JSON -> schema-validated UE5 manifest,
               with --bbox spatial filtering and --sandbox labeling.
   unpack      Unpack a .pbo archive via an external extractor.
@@ -20,6 +21,7 @@ import json
 import sys
 from pathlib import Path
 
+from census import run_census
 from external import HEIGHTMAP_CANDIDATES, UNPACK_CANDIDATES, run_external
 from landscape import DEFAULT_SIZE, run_landscape
 from pipeline import run_placements
@@ -48,6 +50,23 @@ def cmd_wrp_placements(args: argparse.Namespace) -> dict:
         dry_run=args.dry_run,
         force=args.force,
         stats_only=args.stats_only,
+    )
+
+
+def cmd_census(args: argparse.Namespace) -> dict:
+    tiles = load_tiles(args.tiles_file) if args.tile or args.tiles_file else None
+    return run_census(
+        source=args.wrp,
+        output=args.output,
+        reader_path=args.reader_path,
+        models_manifest=args.models_manifest,
+        unpacked_root=args.unpacked_root,
+        bbox=args.bbox,
+        tile_name=args.tile,
+        tiles=tiles,
+        cell_size=args.cell_size,
+        dry_run=args.dry_run,
+        force=args.force,
     )
 
 
@@ -163,6 +182,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common_flags(wrp_placements)
     wrp_placements.set_defaults(func=cmd_wrp_placements)
+
+    census_parser = subparsers.add_parser(
+        "census", help="stream a .wrp into a small island census report"
+    )
+    census_parser.add_argument("--wrp", required=True, type=Path, help="input DayZ .wrp file")
+    census_parser.add_argument(
+        "--reader-path",
+        type=Path,
+        help="path to a dayz-wrp-reader checkout (otherwise use PYTHONPATH)",
+    )
+    census_parser.add_argument("--output", required=True, type=Path, help="census JSON report")
+    census_parser.add_argument(
+        "--models-manifest", type=Path, help="optional A3 models_manifest.json"
+    )
+    census_parser.add_argument(
+        "--unpacked-root", type=Path, help="optional folder of unpacked archives"
+    )
+    census_parser.add_argument(
+        "--cell-size",
+        type=float,
+        default=480.0,
+        metavar="METERS",
+        help="census grid size in DayZ meters (default 480)",
+    )
+    census_parser.add_argument(
+        "--bbox",
+        type=float,
+        nargs=4,
+        metavar=("MINX", "MINZ", "MAXX", "MAXZ"),
+        help="optional DayZ-meter filter applied while streaming",
+    )
+    census_parser.add_argument("--tile", help="named sandbox tile preset for the bbox")
+    census_parser.add_argument("--tiles-file", type=Path, help="override tile presets JSON")
+    add_common_flags(census_parser)
+    census_parser.set_defaults(func=cmd_census)
 
     placements = subparsers.add_parser(
         "placements", help="convert raw placements JSON to a validated UE5 manifest"
