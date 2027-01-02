@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/loot_groups.schema.json",
+  "title": "CLE loot groups (DayZ units)",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["Name", "LootMax", "Usages", "Containers", "DispatchDeChance", "Proxies"],
+    "properties": {
+      "Name": {"type": "string"},
+      "LootMax": {"type": ["integer", "null"], "minimum": 0},
+      "Usages": {"type": "array", "items": {"type": "string"}},
+      "Containers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["Name", "LootMax", "Categories", "Tags", "Points"],
+          "properties": {
+            "Name": {"type": "string"},
+            "LootMax": {"type": ["integer", "null"], "minimum": 0},
+            "Categories": {"type": "array", "items": {"type": "string"}},
+            "Tags": {"type": "array", "items": {"type": "string"}},
+            "Points": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["Position", "Range", "Height", "Flags"],
+                "properties": {
+                  "Position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                  "Range": {"type": "number", "minimum": 0},
+                  "Height": {"type": "number", "minimum": 0},
+                  "Flags": {"type": ["integer", "null"], "minimum": 0}
+                }
+              }
+            }
+          }
+        }
+      },
+      "DispatchDeChance": {"type": ["number", "null"], "minimum": 0},
+      "Proxies": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["Type", "Position", "Rpy", "DeChance"],
+          "properties": {
+            "Type": {"type": "string"},
+            "Position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "Rpy": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+            "DeChance": {"type": ["number", "null"], "minimum": 0}
+          }
+        }
+      }
+    }
+  }
+}

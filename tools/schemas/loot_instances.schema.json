@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/loot_instances.schema.json",
+  "title": "CLE map-group instances (raw DayZ axes)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tile", "instances"],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "tile": {"type": "string"},
+    "instances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "group", "position", "rpy", "a"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^mapgroup_[0-9]+$"},
+          "group": {"type": "string"},
+          "position": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+          "rpy": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+          "a": {"type": "number"}
+        }
+      }
+    }
+  }
+}
