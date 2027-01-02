@@ -738,3 +738,12 @@ def test_main_warns_when_the_manifest_is_missing_or_empty(script, world, monkeyp
     script["main"](["--plan", str(plan_path), "--png-root", str(tmp_path), "--fbx-root", str(tmp_path)])
     assert any("no usable models_manifest.json" in m for m in fake.logs)
     assert set(fake.assets["/Game/Meshes/dz/a/house"].assigned) == {0, 2}  # the count check, as before
+
+
+def test_select_plan_leaves_out_meshes_without_an_asset_path(script):
+    plan = plan_dict()
+    plan["meshes"] = [{"model": "dz\\a\\bad.name.p3d", "asset_path": None, "fbx": "f.fbx", "slots": ["k1"]},
+                      {"model": "dz\\a\\x.p3d", "asset_path": "/Game/Meshes/x", "fbx": "g.fbx", "slots": ["k2"]}]
+    for limit in (None, 1, 5):
+        meshes = script["select_plan"](plan, limit, with_meshes=True)[2]
+        assert [m["asset_path"] for m in meshes] == ["/Game/Meshes/x"]
