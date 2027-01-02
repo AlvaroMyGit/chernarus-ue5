@@ -7,9 +7,10 @@
 /**
  * Game mode for walking the rebuilt map (slice B11): spawns the test character.
  *
- * When the level has a PlayerStart, that is used (the editor's "Play from here" start only if
- * bUseEditorPlayStart is set; otherwise Play always starts at Cherno, wherever the viewport camera is).
- * Otherwise the player appears high above the UE position below (the Cherno fire station by
+ * A PlayerStart in the level is used only if bUseLevelPlayerStart is set (the open-world template
+ * puts one somewhere in the map), and the editor's "Play from here" start only if bUseEditorPlayStart
+ * is set. By default Play always starts at Cherno, wherever the viewport camera is.
+ * The player appears high above the UE position below (the Cherno fire station by
  * default), held in place, and the character drops onto the terrain as soon as the Landscape
  * there has loaded (see AChernarusTestCharacter::BeginWaitForGround). With World Partition the
  * terrain around the player streams in after the game starts, so it cannot be traced at spawn.
@@ -32,6 +33,10 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chernarus|Spawn")
 	FVector2D SpawnXYCm = FVector2D(271969.0, 626063.0);
+
+	/** Use a PlayerStart placed in the level (if any) instead of the fallback spawn. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chernarus|Spawn")
+	bool bUseLevelPlayerStart = false;
 
 	/** Start where the editor viewport camera is ("Play from here") instead of at the fallback spawn. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Chernarus|Spawn")

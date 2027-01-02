@@ -293,12 +293,30 @@ void AChernarusTestCharacter::BeginWaitForGround()
 void AChernarusTestCharacter::CheckForGround()
 {
 	const FVector Here = GetActorLocation();
-	TArray<FHitResult> Hits;
-	GetWorld()->LineTraceMultiByChannel(
-		Hits, FVector(Here.X, Here.Y, 500000.0), FVector(Here.X, Here.Y, -200000.0), ECC_Visibility);
-	// Hits come nearest first; only the terrain counts.
-	const FHitResult* Ground = Hits.FindByPredicate(
-		[](const FHitResult& Hit) { return Cast<ALandscapeProxy>(Hit.GetActor()) != nullptr; });
+	// A multi-trace still stops at the first blocking hit, so a roof, a tree or a placeholder cube above
+	// the spot would hide the terrain. Go down from the top and, after each non-terrain hit, trace on from
+	// just below it. Only the terrain counts.
+	FHitResult GroundHit;
+	bool bGround = false;
+	FVector Start(Here.X, Here.Y, 500000.0);
+	const FVector End(Here.X, Here.Y, -200000.0);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ChernarusGroundTrace), false, this);
+	for (int32 Step = 0; Step < 64; ++Step)
+	{
+		FHitResult Hit;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+		{
+			break;
+		}
+		if (Cast<ALandscapeProxy>(Hit.GetActor()) != nullptr)
+		{
+			GroundHit = Hit;
+			bGround = true;
+			break;
+		}
+		Start.Z = Hit.ImpactPoint.Z - 1.0;
+	}
+	const FHitResult* Ground = bGround ? &GroundHit : nullptr;
 
 	const double Waited = GetWorld()->GetTimeSeconds() - GroundWaitStartSec;
 	if (!Ground && Waited < GroundWaitTimeoutSec)

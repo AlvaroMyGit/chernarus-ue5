@@ -18,14 +18,15 @@ void AChernarusTestGameMode::RestartPlayer(AController* NewPlayer)
 		return;
 	}
 
-	// A player start in the level wins over the fallback point. The editor's own "Play from here"
+	// Level start points are opt-in: the open-world template leaves one somewhere in the map. The editor's own "Play from here"
 	// start (made at the viewport camera) only counts when asked for: the camera is often far from Cherno.
 	bool bHasStart = false;
-	if (const UWorld* World = GetWorld())
+	if (const UWorld* World = bUseLevelPlayerStart || bUseEditorPlayStart ? GetWorld() : nullptr)
 	{
 		for (TActorIterator<APlayerStart> It(World); It; ++It)
 		{
-			if (bUseEditorPlayStart || !Cast<APlayerStartPIE>(*It))
+			const bool bIsEditorStart = Cast<APlayerStartPIE>(*It) != nullptr;
+			if (bIsEditorStart ? bUseEditorPlayStart : bUseLevelPlayerStart)
 			{
 				bHasStart = true;
 				break;
