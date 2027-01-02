@@ -1,0 +1,693 @@
+import json
+import os
+import shlex
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import jsonschema
+import pytest
+from PIL import Image
+
+TOOLS_DIR = Path(__file__).resolve().parents[1]
+MATERIALS_DIR = TOOLS_DIR / "05_materials"
+sys.path.insert(0, str(MATERIALS_DIR))
+
+import materials_cli
+import pack_maps
+import paa_convert
+import texture_index
+from material_common import validate_json_schema
+from pack_maps import MappingDocument, SurveyEntry, SurveyStage
+from pack_maps import decode_normal, pack_base_color, pack_orm
+from rvmat_parse import parse_rvmat
+from texture_index import ArchiveIndex, parse_slot_name, run_survey
+
+BS = chr(92)
+MODEL = "dz/test/near/model.p3d"
+
+
+def write_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def a3_model_row(model: str, status: str, slots: list[str]) -> dict:
+    ok = status == "ok"
+    return {
+        "model": model,
+        "status": status,
+        "fbx": "fbx/dz/test/near/model.fbx" if ok else None,
+        "message": None if ok else "synthetic failure",
+        "lod": "Resolution 0" if ok else None,
+        "objects_exported": 1 if ok else 0,
+        "proxies_skipped": 0,
+        "proxy_names": [],
+        "bounding_center_dayz": [0.0, 0.0, 0.0] if ok else None,
+        "vertex_count": 1 if ok else 0,
+        "triangle_count": 1 if ok else 0,
+        "bounds_ue_cm": {"min": [0, 0, 0], "max": [1, 1, 1]} if ok else None,
+        "material_slots": slots,
+        "source_size": 1,
+        "source_sha256": "0" * 64,
+        "tool_version": "1.1.1",
+    }
+
+
+def fake_command(script: Path) -> str:
+    parts = [sys.executable, str(script)]
+    return shlex.join(parts) if os.name != "nt" else subprocess.list2cmdline(parts)
+
+
+def make_archive(root: Path, name: str, prefix: str, files: dict[str, bytes]) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / f"{name}.txt").write_text(f"prefix={prefix}\n", encoding="utf-8")
+    folder = root / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for relative, contents in files.items():
+        path = folder.joinpath(*relative.replace(BS, "/").split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(contents)
+    return folder
+
+
+RVMAT_TEXT = r'''
+// synthetic rvmat text
+PixelShaderID="Multi";
+class Stage0 { texture="dz\test\near\wall_co.paa"; texGen="0"; };
+class Stage1 { texture="dz\test\near\wall_nohq.paa"; texGen="1"; };
+class Stage2 { texture="#(argb,8,8,3)color(0.5,0,1,1,DTSMDI)"; texGen="2"; };
+class Stage3 { texGen="3"; };
+class Stage4 { texture="dz\test\near\wall_smdi.paa"; texGen="4"; };
+'''
+
+
+def make_fake_tools(tmp_path: Path, monkeypatch) -> dict:
+    cfg_script = tmp_path / "fake_cfgconvert.py"
+    cfg_script.write_text(
+        textwrap.dedent(
+            """
+            import os
+            import sys
+            from pathlib import Path
+
+            args = sys.argv[1:]
+            source = Path(args[-1])
+            destination = Path(args[args.index("-dst") + 1])
+            log = Path(os.environ["FAKE_CFG_LOG"])
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(source.name + chr(10))
+            if "fail" in source.name:
+                raise SystemExit(7)
+            if "empty" in source.name:
+                raise SystemExit(0)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(os.environ["FAKE_RVMAT_TEXT"], encoding="utf-8")
+            """
+        ),
+        encoding="utf-8",
+    )
+    image_script = tmp_path / "fake_imagetopaa.py"
+    image_script.write_text(
+        textwrap.dedent(
+            """
+            import os
+            import sys
+            from pathlib import Path
+
+            source = Path(sys.argv[-2])
+            destination = Path(sys.argv[-1])
+            log = Path(os.environ["FAKE_IMAGE_LOG"])
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(source.name + chr(10))
+            if "fail" in source.name:
+                raise SystemExit(7)
+            if "empty" in source.name:
+                raise SystemExit(0)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if "invalid" in source.name:
+                destination.write_bytes(b"not a png")
+                raise SystemExit(0)
+            from PIL import Image
+            Image.new("RGBA", (1, 1), (10, 20, 30, 40)).save(destination)
+            if "nonzero_valid" in source.name:
+                raise SystemExit(7)
+            """
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FAKE_CFG_LOG", str(tmp_path / "cfg.log"))
+    monkeypatch.setenv("FAKE_IMAGE_LOG", str(tmp_path / "image.log"))
+    monkeypatch.setenv("FAKE_RVMAT_TEXT", RVMAT_TEXT)
+    return {
+        "cfg": fake_command(cfg_script),
+        "image": fake_command(image_script),
+        "cfg_log": tmp_path / "cfg.log",
+        "image_log": tmp_path / "image.log",
+    }
+
+
+def make_basic_tree(tmp_path: Path, monkeypatch) -> dict:
+    tools = make_fake_tools(tmp_path, monkeypatch)
+    root = tmp_path / "unpacked"
+    prefix = BS.join(("DZ", "test")) + BS
+    files = {
+        "near/wall.rvmat": b"raP",
+        "near/wall_co.paa": b"co",
+        "near/wall_nohq.paa": b"no",
+        "near/wall_smdi.paa": b"smdi",
+    }
+    archive = make_archive(root, "archive", prefix, files)
+    model = BS.join(("dz", "test", "near", "model.p3d"))
+    failed_model = BS.join(("dz", "test", "near", "failed.p3d"))
+    empty_model = BS.join(("dz", "test", "near", "empty_slots.p3d"))
+    no_material_model = BS.join(("dz", "test", "near", "no_material_only.p3d"))
+    models_path = tmp_path / "models.json"
+    write_json(
+        models_path,
+        {
+            "schema_version": 1,
+            "counts": {"ok": 3, "failed": 1, "missing": 0},
+            "blender_version": "synthetic",
+            "addon_version": None,
+            "models": [
+                a3_model_row(
+                    model,
+                    "ok",
+                    [
+                        "P3D: wall_co.paa :: wall.rvmat",
+                        "P3D: no material.045",
+                        "P3D: wall_co.paa",
+                        "P3D: wall_co.paa :: missing.rvmat",
+                    ],
+                ),
+                a3_model_row(
+                    failed_model,
+                    "failed",
+                    ["P3D: wall_co.paa :: wall.rvmat"],
+                ),
+                a3_model_row(empty_model, "ok", []),
+                a3_model_row(no_material_model, "ok", ["P3D: no material.045"]),
+            ],
+        },
+    )
+    return {
+        **tools,
+        "root": root,
+        "archive": archive,
+        "models": models_path,
+        "model": model,
+        "empty_model": empty_model,
+        "no_material_model": no_material_model,
+        "survey": tmp_path / "out" / "survey.json",
+        "mapping": tmp_path / "mapping.json",
+    }
+
+
+def run_basic_survey(setup: dict, **kwargs):
+    return run_survey(
+        models_path=setup["models"],
+        unpacked_root=setup["root"],
+        output=setup["survey"],
+        cfgconvert_cmd=setup["cfg"],
+        **kwargs,
+    )
+
+
+def write_basic_mapping(path: Path) -> None:
+    write_json(
+        path,
+        {
+            "schema_version": 1,
+            "shaders": {
+                "Multi": {
+                    "base_color": {"stage": 0},
+                    "normal": {"stage": 1},
+                    "specular": {"stage": 4},
+                    "alpha": "cutout",
+                    "two_sided": True,
+                }
+            },
+        },
+    )
+
+
+def run_basic_convert(setup: dict, **kwargs):
+    return pack_maps.run_convert(
+        survey_path=setup["survey"],
+        mapping_path=setup["mapping"],
+        unpacked_root=setup["root"],
+        out_dir=setup["survey"].parent,
+        imagetopaa_cmd=setup["image"],
+        **kwargs,
+    )
+
+
+def test_full_rvmat_path_selects_survey_model(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    models = texture_index.ModelsInput.model_validate_json(
+        setup["models"].read_text(encoding="utf-8")
+    )
+    rows = [row for row in models.models if row.status == "ok"]
+    selected = texture_index._select_models(
+        rows,
+        ["dz/test/near/wall.rvmat"],
+        None,
+        index=texture_index.ArchiveIndex(setup["root"]),
+    )
+    assert [row.model for row in selected] == [MODEL]
+    run_basic_survey(setup, only=["dz/test/near/wall.rvmat"])
+    survey = json.loads(setup["survey"].read_text())
+    assert len(survey["rvmats"]) == 1
+    assert survey["missing_rvmats"] == []
+    assert survey["no_material"] == []
+    assert survey["empty_slots"] == []
+
+
+def test_invalid_shader_id_uses_sanitized_cache_identity(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    monkeypatch.setenv(
+        "FAKE_RVMAT_TEXT",
+        RVMAT_TEXT.replace('PixelShaderID="Multi"', 'PixelShaderID="/absolute"'),
+    )
+    run_basic_survey(setup)
+    second = run_basic_survey(setup)
+    assert second["cached"] == 1 and second["to_convert"] == 0
+    survey = json.loads(setup["survey"].read_text())
+    assert survey["rvmats"][0]["shader"] is None
+    assert "invalid PixelShaderID" in survey["rvmats"][0]["notes"]
+
+
+def test_full_path_only_does_not_select_same_named_siblings():
+    entries = [
+        texture_index.SurveyEntry(
+            game_path=f"dz/{folder}/shared.rvmat",
+            shader="Multi",
+            stages=[],
+            models=[f"dz/{folder}/model.p3d"],
+        )
+        for folder in ("a", "b")
+    ]
+    survey = texture_index.Survey(
+        counts=texture_index._survey_counts(entries, []),
+        cfgconvert_version="1",
+        rvmats=entries,
+        missing_rvmats=[],
+        slot_issues=[],
+        no_material=[],
+        empty_slots=[],
+    )
+    selected, models = pack_maps._select_entries(
+        survey, ["dz/a/model.p3d"], None
+    )
+    assert [entry.game_path for entry in selected] == ["dz/a/shared.rvmat"]
+    assert models == {"dz/a/model.p3d"}
+    rows = [
+        texture_index.ModelRow(model=f"dz/{folder}/model.p3d", status="ok")
+        for folder in ("a", "b")
+    ]
+    assert [
+        row.model
+        for row in texture_index._select_models(rows, ["dz/a/model.p3d"], None)
+    ] == ["dz/a/model.p3d"]
+
+
+def test_rvmat_parser_structures_procedural_nested_and_missing_shader():
+    stages = [
+        r'class Stage0 { texture="dz\test\near\wall_co.paa"; texGen="0"; custom="kept"; };',
+        r'class Stage1 { texture="#(argb,8,8,3)color(0.5,0,1,1,DTSMDI)"; texGen="1"; };',
+        r'class Stage2 { texGen="2"; };',
+        r'class Stage3 { class Nested { value="nested"; }; unknown=42; texture="dz\test\near\wall_nohq.paa"; };',
+    ]
+    stages.extend(
+        rf'class Stage{index} {{ texture="dz\test\near\texture{index}.paa"; }};'
+        for index in range(4, 10)
+    )
+    parsed = parse_rvmat("// comment\nPixelShaderID=\"Multi\";\n" + "\n".join(stages))
+    assert parsed.shader == "Multi"
+    assert len(parsed.stages) == 10
+    assert [stage.kind for stage in parsed.stages[:3]] == ["texture", "procedural", "empty"]
+    assert parsed.stages[0].game_path == "dz/test/near/wall_co.paa"
+    assert parsed.stages[1].procedural_kind == "DTSMDI"
+    assert parsed.stages[1].colour == [0.5, 0.0, 1.0, 1.0]
+    assert parsed.values["Stage0"]["custom"] == "kept"
+    assert parsed.values["Stage3"]["Nested"]["value"] == "nested"
+    assert parsed.values["Stage3"]["unknown"] == 42
+    missing = parse_rvmat("class Stage0 { };")
+    assert missing.shader is None
+    assert len(missing.stages) == 1 and missing.stages[0].kind == "empty"
+
+
+def test_slot_names_strip_blender_suffix_and_handle_missing_parts():
+    slot = parse_slot_name("P3D: wall_co.paa.001 :: wall.rvmat.002")
+    assert slot.kind == "material"
+    assert slot.texture == "wall_co.paa"
+    assert slot.rvmat == "wall.rvmat"
+    no_material = parse_slot_name("P3D: no material.045")
+    assert no_material.kind == "no_material"
+    texture_only = parse_slot_name("P3D: wall_co.paa")
+    assert texture_only.kind == "material"
+    assert texture_only.rvmat is None
+    assert texture_only.issue == "rvmat not named"
+    assert parse_slot_name("P3D: C:outside.paa").kind == "invalid"
+
+
+def test_rvmat_lookup_is_case_insensitive_and_uses_nearest_folder(tmp_path):
+    root = tmp_path / "unpacked"
+    prefix = "./DZ/test/"
+    make_archive(
+        root,
+        "archive",
+        prefix,
+        {
+            "near/data/Shared.RvMaT": b"near",
+            "far/shared.rvmat": b"far",
+        },
+    )
+    index = ArchiveIndex(root)
+    model = BS.join(("DZ", "TEST", "NEAR", "model.p3d"))
+    lookup = index.lookup("SHARED.RVMAT", model)
+    assert lookup.game_path == "dz/test/near/data/shared.rvmat"
+    assert lookup.ambiguous
+    assert len(lookup.candidates) == 2
+    assert index.lookup("absent.rvmat", model).chosen is None
+
+
+def test_paa_cache_hit_source_change_tool_version_and_force(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    source = setup["archive"] / "near" / "wall_co.paa"
+    game_path = "dz/test/near/wall_co.paa"
+    out = tmp_path / "cache_out"
+    job = {"game_path": game_path, "source": source, "output_maps": ["bc"]}
+    first = paa_convert.convert_textures([job], {}, out, setup["image"])
+    assert first["to_convert"] == 1
+    existing = {entry.source: entry for entry in first["entries"]}
+    second = paa_convert.convert_textures([job], existing, out, setup["image"])
+    assert second["cached"] == 1 and second["to_convert"] == 0
+    assert len(setup["image_log"].read_text().splitlines()) == 1
+
+    source.write_bytes(b"changed source")
+    changed = paa_convert.convert_textures([job], existing, out, setup["image"])
+    assert changed["to_convert"] == 1
+    assert len(setup["image_log"].read_text().splitlines()) == 2
+    existing = {entry.source: entry for entry in changed["entries"]}
+    monkeypatch.setattr(paa_convert, "TOOL_VERSION", "2.0.0")
+    changed_tool = paa_convert.convert_textures([job], existing, out, setup["image"])
+    assert changed_tool["to_convert"] == 1
+    existing = {entry.source: entry for entry in changed_tool["entries"]}
+    forced = paa_convert.convert_textures(
+        [job], existing, out, setup["image"], force=True
+    )
+    assert forced["to_convert"] == 1
+    assert len(setup["image_log"].read_text().splitlines()) == 4
+
+
+def test_pack_maps_documented_channels_and_alpha_rules():
+    constant_alpha = Image.new("RGBA", (1, 1), (10, 20, 30, 40))
+    packed = pack_base_color(constant_alpha)
+    assert packed.mode == "RGB" and packed.getpixel((0, 0)) == (10, 20, 30)
+    variable_alpha = Image.new("RGBA", (2, 1))
+    variable_alpha.putpixel((0, 0), (10, 20, 30, 0))
+    variable_alpha.putpixel((1, 0), (40, 50, 60, 255))
+    kept = pack_base_color(variable_alpha)
+    assert kept.mode == "RGBA"
+    assert kept.getpixel((0, 0))[3] == 0 and kept.getpixel((1, 0))[3] == 255
+
+    normal_source = Image.new("RGB", (1, 1), (0, 0, 0))
+    normal = decode_normal(normal_source, flip_green=False)
+    flipped = decode_normal(normal_source, flip_green=True)
+    assert normal.getpixel((0, 0)) == (37, 37, 128)
+    assert flipped.getpixel((0, 0)) == (37, 218, 128)
+    flat = decode_normal(Image.new("RGB", (1, 1), (128, 128, 0)))
+    assert flat.getpixel((0, 0))[2] == 255
+
+    orm = pack_orm(Image.new("RGB", (1, 1), (10, 20, 30)))
+    assert orm.getpixel((0, 0)) == (10, 235, 30)
+
+
+def test_mapping_diagnostics_are_notes_not_exceptions():
+    entry = SurveyEntry(
+        game_path="dz/test/near/wall.rvmat",
+        shader="Multi",
+        stages=[
+            SurveyStage(index=0, kind="texture", game_path="dz/test/near/wall_co.paa"),
+            SurveyStage(index=1, kind="texture", game_path="dz/test/near/wall_nohq.paa"),
+            SurveyStage(index=2, kind="texture", game_path="dz/test/near/wall_smdi.paa"),
+        ],
+        models=[MODEL],
+    )
+    missing_key = MappingDocument.model_validate(
+        {"schema_version": 1, "shaders": {"Multi": {"base_color": {"stage": 0}}}}
+    )
+    plan = pack_maps._plan_material(entry, missing_key)
+    assert any("missing mapping key 'normal'" in note for note in plan.notes)
+    assert any("missing mapping key 'specular'" in note for note in plan.notes)
+
+    unknown = MappingDocument.model_validate({"schema_version": 1, "shaders": {}})
+    unknown_plan = pack_maps._plan_material(
+        entry.model_copy(update={"shader": "Mystery"}), unknown
+    )
+    assert any("unmapped shader class 'Mystery'" in note for note in unknown_plan.notes)
+
+    bad_stage = MappingDocument.model_validate(
+        {
+            "schema_version": 1,
+            "shaders": {"Multi": {"base_color": {"stage": 99}}},
+        }
+    )
+    bad_plan = pack_maps._plan_material(entry, bad_stage)
+    assert any("out of range" in note for note in bad_plan.notes)
+
+
+def test_schema_unique_items_and_json_null_missing_policy():
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_json_schema([1, 1], {"type": "array", "uniqueItems": True})
+    mapping = MappingDocument.model_validate(
+        {
+            "schema_version": 1,
+            "shaders": {"Multi": {"missing": {"base_color": None}}},
+        }
+    )
+    assert mapping.shaders["Multi"].missing.base_color is None
+    schema = json.loads(
+        (TOOLS_DIR / "schemas" / "materials.schema.json").read_text()
+    )
+    pattern = schema["properties"]["no_material"]["items"]["pattern"]
+    validate_json_schema("dz/test/model#.p3d", {"type": "string", "pattern": pattern})
+    jsonschema.validate("dz/test/model#.p3d", {"type": "string", "pattern": pattern})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate("DZ/test/model.p3d", {"type": "string", "pattern": pattern})
+
+
+def test_survey_and_convert_outputs_validate_against_shipped_schemas(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    report = run_basic_survey(setup)
+    assert report["rvmats"] == 1
+    survey = json.loads(setup["survey"].read_text(encoding="utf-8"))
+    assert survey["counts"] == {
+        "rvmats": 1,
+        "by_shader": {"Multi": 1},
+        "textures": 3,
+        "by_suffix": {"_co": 1, "_nohq": 1, "_smdi": 1},
+        "missing": 1,
+        "ambiguous": 0,
+    }
+    assert survey["no_material"] == [MODEL, "dz/test/near/no_material_only.p3d"]
+    assert survey["empty_slots"] == ["dz/test/near/empty_slots.p3d"]
+    assert len(survey["slot_issues"]) == 1
+    assert survey["missing_rvmats"][0]["rvmat"] == "missing.rvmat"
+
+    write_basic_mapping(setup["mapping"])
+    dry = run_basic_convert(setup, dry_run=True)
+    assert dry["to_convert"] == 3
+    assert not (setup["survey"].parent / "materials.json").exists()
+    assert not (setup["survey"].parent / "textures_manifest.json").exists()
+    assert not (setup["survey"].parent / "source_png").exists()
+
+    converted = run_basic_convert(setup)
+    assert converted["exit_code"] == 0
+    materials = json.loads((setup["survey"].parent / "materials.json").read_text())
+    textures = json.loads(
+        (setup["survey"].parent / "textures_manifest.json").read_text()
+    )
+    jsonschema.validate(
+        materials,
+        json.loads((TOOLS_DIR / "schemas" / "materials.schema.json").read_text()),
+    )
+    jsonschema.validate(
+        textures,
+        json.loads((TOOLS_DIR / "schemas" / "textures_manifest.schema.json").read_text()),
+    )
+    material = materials["materials"]["dz/test/near/wall.rvmat"]
+    assert material["alpha"] == "cutout" and material["two_sided"] is True
+    assert material["base_color"]["png"].endswith("_bc.png")
+    assert material["normal"]["png"].endswith("_n.png")
+    assert material["orm"]["png"].endswith("_orm.png")
+    assert textures["counts"] == {"ok": 3, "failed": 0, "missing": 0}
+    with Image.open(setup["survey"].parent / material["base_color"]["png"]) as image:
+        assert image.mode == "RGB"
+    with Image.open(setup["survey"].parent / material["orm"]["png"]) as image:
+        assert image.getpixel((0, 0)) == (10, 235, 30)
+
+
+def test_procedural_constant_material_validates(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    run_basic_survey(setup)
+    write_basic_mapping(setup["mapping"])
+    mapping = json.loads(setup["mapping"].read_text())
+    mapping["shaders"]["Multi"]["specular"] = {"kind": "DTSMDI"}
+    write_json(setup["mapping"], mapping)
+    run_basic_convert(setup)
+    materials = json.loads((setup["survey"].parent / "materials.json").read_text())
+    material = materials["materials"]["dz/test/near/wall.rvmat"]
+    assert material["orm"] == {"constant": [0.5, 0.0, 1.0, 1.0]}
+    jsonschema.validate(
+        materials,
+        json.loads((TOOLS_DIR / "schemas" / "materials.schema.json").read_text()),
+    )
+
+
+def test_fake_tool_failures_are_per_file_and_do_not_leak_paths(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    archive = setup["archive"]
+    for name in ("fail.paa", "empty.paa", "invalid.paa", "nonzero_valid.paa"):
+        (archive / name).write_bytes(name.encode("utf-8"))
+    jobs = []
+    for name in ("fail", "empty", "invalid", "nonzero_valid", "missing"):
+        jobs.append(
+            {
+                "game_path": f"dz/test/{name}.paa",
+                "source": archive / f"{name}.paa" if name != "missing" else None,
+                "output_maps": ["other"],
+            }
+        )
+    report = paa_convert.convert_textures(jobs, {}, tmp_path / "failures", setup["image"])
+    statuses = {entry.source: entry.status for entry in report["entries"]}
+    assert statuses == {
+        "dz/test/fail.paa": "failed",
+        "dz/test/empty.paa": "failed",
+        "dz/test/invalid.paa": "failed",
+        "dz/test/nonzero_valid.paa": "ok",
+        "dz/test/missing.paa": "failed",
+    }
+    for entry in report["entries"]:
+        if entry.status != "ok":
+            assert entry.message
+            assert str(tmp_path) not in entry.message
+            assert entry.png is None
+
+
+def test_dry_run_and_output_folder_refusals(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    dry_setup = dict(setup)
+    dry_setup["survey"] = tmp_path / "dry_out" / "survey.json"
+    report = run_basic_survey(dry_setup, dry_run=True)
+    assert report["to_convert"] == 1
+    assert report["commands"]
+    assert not dry_setup["survey"].parent.exists()
+
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_text("keep", encoding="utf-8")
+    dry_setup["survey"] = foreign / "survey.json"
+    with pytest.raises(ValueError, match="unrecognized output"):
+        run_basic_survey(dry_setup, dry_run=True)
+
+
+def test_survey_failure_ratio_is_reported(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    (setup["archive"] / "fail.rvmat").write_bytes(b"raP")
+    payload = json.loads(setup["models"].read_text())
+    row = payload["models"][0]
+    row["material_slots"] = ["P3D: wall_co.paa :: fail.rvmat"]
+    payload["models"] = [row]
+    payload["counts"] = {"ok": 1, "failed": 0, "missing": 0}
+    write_json(setup["models"], payload)
+
+    report = run_basic_survey(setup, max_failure_ratio=0.0)
+    assert report["exit_code"] == 1 and report["failure_ratio"] == 1.0
+    survey = json.loads(setup["survey"].read_text())
+    assert any("CfgConvert produced no text" in note for note in survey["rvmats"][0]["notes"])
+
+
+def test_survey_twice_and_only_model_without_material(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    run_basic_survey(setup)
+    second = run_basic_survey(setup)
+    assert second["cached"] == 1 and second["to_convert"] == 0
+    with pytest.raises(ValueError, match="partial run"):
+        run_basic_survey(setup, only=[setup["empty_model"]])
+
+    write_basic_mapping(setup["mapping"])
+    limited = run_basic_convert(setup, only=[MODEL], limit=0)
+    assert limited["materials"] == 0
+    payload = json.loads((setup["survey"].parent / "materials.json").read_text())
+    assert payload["no_material"] == []
+
+    report = run_basic_convert(setup, only=[setup["no_material_model"]])
+    assert report["materials"] == 0 and report["textures"] == 0
+    payload = json.loads((setup["survey"].parent / "materials.json").read_text())
+    assert payload["materials"] == {}
+    assert payload["no_material"] == ["dz/test/near/no_material_only.p3d"]
+
+
+def test_cli_returns_one_line_for_invalid_input(tmp_path, capsys):
+    unpacked = tmp_path / "unpacked"
+    unpacked.mkdir()
+    exit_code = materials_cli.main(
+        [
+            "survey",
+            "--models",
+            str(tmp_path / "missing.json"),
+            "--unpacked-root",
+            str(unpacked),
+            "--output",
+            str(tmp_path / "output" / "survey.json"),
+            "--cfgconvert-cmd",
+            sys.executable,
+        ]
+    )
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert len(captured.err.splitlines()) == 1
+    assert "invalid models manifest" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_slots_with_an_empty_or_generated_texture_still_name_their_rvmat():
+    parse = texture_index.parse_slot_name
+    empty = parse("P3D:  :: rock_monolith1.rvmat")
+    assert (empty.kind, empty.texture, empty.rvmat, empty.issue) == ("material", None, "rock_monolith1.rvmat", None)
+    generated = parse("P3D: #(argb,8,8,3)color(0.25,0.25,0.25,1.0,co)  :: hatchback_plate.rvmat.001")
+    assert generated.kind == "material" and generated.texture is None
+    assert generated.rvmat == "hatchback_plate.rvmat" and generated.procedural.startswith("#(argb")
+    # A texture with no rvmat is still reported, and a path is still refused.
+    assert parse("P3D: broken_windows_ca.paa :: ").issue == "rvmat not named"
+    assert parse("P3D: dz\\x\\a.paa :: b.rvmat").kind == "invalid"
+
+
+def test_cli_runs_as_a_script_from_its_own_folder():
+    """The tests import the modules with a prepared path; a user runs the script directly."""
+    folder = Path(__file__).resolve().parents[1] / "05_materials"
+    result = subprocess.run(
+        [sys.executable, "materials_cli.py", "--help"], cwd=folder, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert "survey" in result.stdout and "convert" in result.stdout
+
+
+def test_rvmat_class_inheritance_and_forward_declarations_parse():
+    text = """
+PixelShaderID="Super";
+class Stage1 { texture="dz\\\\a\\\\x_nohq.paa"; texGen="0"; };
+class Stage2: Stage1 { };
+class Stage3: Stage1 { texGen="3"; };
+class Later;
+"""
+    parsed = parse_rvmat(text)
+    assert parsed.shader == "Super"
+    textures = {stage.index: stage.game_path for stage in parsed.stages}
+    assert textures[1] == textures[2] == textures[3]

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "default": {
+    "alpha": "opaque",
+    "two_sided": false,
+    "missing": {
+      "base_color": {"constant": [0.5, 0.5, 0.5, 1.0]},
+      "normal": {"constant": [0.5, 0.5, 1.0, 1.0]},
+      "specular": "null"
+    }
+  },
+  "shaders": {
+    "Super": {
+      "base_color": {"stage": 7},
+      "normal": {"stage": 1},
+      "specular": {"stage": 5}
+    },
+    "Multi": {
+      "base_color": {"stage": 0},
+      "normal": {"stage": 11},
+      "specular": {"stage": 5}
+    },
+    "TreeAdv": {
+      "base_color": {"stage": 4},
+      "normal": {"stage": 1},
+      "specular": null,
+      "alpha": "cutout",
+      "two_sided": true
+    },
+    "TreeAdvTrunk": {
+      "base_color": null,
+      "normal": {"stage": 1},
+      "specular": null,
+      "missing": {"base_color": {"constant": [0.16, 0.11, 0.07, 1.0]}}
+    },
+    "Tree": {
+      "base_color": {"stage": 4},
+      "normal": {"stage": 1},
+      "specular": null,
+      "alpha": "cutout",
+      "two_sided": true
+    },
+    "Grass": {
+      "base_color": {"stage": 3},
+      "normal": {"stage": 2},
+      "specular": null,
+      "alpha": "cutout",
+      "two_sided": true
+    },
+    "Detail": {
+      "base_color": {"stage": 1},
+      "normal": null,
+      "specular": null
+    },
+    "NormalMapSpecularMap": {
+      "base_color": null,
+      "normal": {"stage": 1},
+      "specular": {"stage": 2}
+    },
+    "NormalMapSpecularDIMap": {
+      "base_color": null,
+      "normal": {"stage": 1},
+      "specular": {"stage": 2}
+    },
+    "NormalMapDetailSpecularDIMap": {
+      "base_color": null,
+      "normal": {"stage": 1},
+      "specular": {"stage": 3}
+    },
+    "NormalMapMacroASSpecularDIMap": {
+      "base_color": null,
+      "normal": {"stage": 1},
+      "specular": {"stage": 4}
+    },
+    "CalmWater": {
+      "base_color": null,
+      "normal": null,
+      "specular": null,
+      "alpha": "blend",
+      "missing": {"base_color": {"constant": [0.05, 0.12, 0.18, 0.6]}}
+    }
+  }
+}

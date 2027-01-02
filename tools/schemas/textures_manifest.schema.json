@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/textures_manifest.schema.json",
+  "title": "PAA to PNG conversion manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "counts", "textures"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "failed", "missing"],
+      "properties": {
+        "ok": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "missing": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "textures": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/texture" }
+    }
+  },
+  "$defs": {
+    "nullable_string": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "null" }
+      ]
+    },
+    "nullable_size": {
+      "anyOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "null" }
+      ]
+    },
+    "nullable_sha256": {
+      "anyOf": [
+        { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        { "type": "null" }
+      ]
+    },
+    "texture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "status",
+        "message",
+        "png",
+        "source_size",
+        "source_sha256",
+        "tool_version",
+        "output_map",
+        "output_maps"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.paa$"
+        },
+        "status": { "type": "string", "enum": ["ok", "failed", "missing"] },
+        "message": { "$ref": "#/$defs/nullable_string" },
+        "png": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^source_png/(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.png$"
+            },
+            { "type": "null" }
+          ]
+        },
+        "source_size": { "$ref": "#/$defs/nullable_size" },
+        "source_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "tool_version": { "type": "string", "minLength": 1 },
+        "output_map": { "type": "string", "enum": ["bc", "n", "orm", "other"] },
+        "output_maps": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["bc", "n", "orm", "other"] },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}
