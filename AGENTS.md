@@ -19,7 +19,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 ├── AGENTS.md                     # Architecture and coding rules, read by all agents
 ├── COLLABORATION.md              # Roles, branches, reviews, handoffs
 ├── LICENSE                       # MIT, for the code only
-├── docs/                         # WORKPLAN.md, briefs/, contracts/ (mesh_axes.md, ue_asset_paths.md), spikes/
+├── docs/                         # WORKPLAN.md, briefs/, contracts/ (mesh_axes.md, ue_asset_paths.md, network_trust.md), spikes/
 ├── .vibe/                        # Project-level Mistral Vibe settings
 ├── tools/                        # Offline Python pipeline (uv project, run from here)
 │   ├── 01_extract/               # WRP placements, terrain and Landscape export, PBO unpack wrapper
@@ -58,7 +58,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 ### Unreal Engine 5 C++ (`Source/`)
 
 * **Standard:** Unreal C++20 conventions (`UCLASS`, `UPROPERTY`, `UFUNCTION`, PascalCase, `F`/`U`/`A`/`E` prefixes).
-* **Network Authority:** Every gameplay mechanic assumes a **Dedicated Server** topology. Clients send input/intent via Server RPCs; Server validates weight, grid bounds, line-of-sight, and state transitions.
+* **Network Authority:** Every gameplay mechanic assumes a **Dedicated Server** topology. Clients send input/intent via Server RPCs; Server validates weight, grid bounds, line-of-sight, and state transitions. Identity comes from the server-owned connection, never from a client-supplied id; every Server RPC validates caller, state, bounds and parameters and changes nothing on failure (contract: `docs/contracts/network_trust.md`, proposed).
 * **Performance Budgets:** With a $15{,}360\text{ m} \times 15{,}360\text{ m}$ world, **never** spawn persistent `AActor` instances across the whole map at BeginPlay. Use World Partition streaming, Hierarchical Instanced Static Meshes (HISM) / Packed Level Actors (PLA), PCG for vegetation, and virtualized C++ data arrays for unloaded loot.
 
 ## 4. Coordinate & Math Specifications (DayZ $\rightarrow$ UE5)
