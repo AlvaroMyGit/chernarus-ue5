@@ -99,6 +99,12 @@ def import_texture(mosaic, asset_path):
     # by side as numbered image tiles of one texture (a 4-digit number at the end of the name) and imports them
     # as blocks of one texture: the result was the 4096 px picture. So the mosaic is copied alone into a
     # fresh folder under a neutral name, and a texture left from an earlier import is deleted first.
+    # Everything that can be checked on the file alone is checked before the old texture is touched.
+    wanted = png_width(mosaic)
+    if wanted & (wanted - 1):
+        raise RuntimeError(
+            "the mosaic is %d px wide; the engine only keeps the virtual texture flag (and full mips) on powers of two. "
+            "Make one with ground_cli.py resample." % wanted)
     old = unreal.load_asset(asset_path)
     if old is not None:
         unreal.EditorAssetLibrary.delete_loaded_asset(old)
@@ -119,11 +125,6 @@ def import_texture(mosaic, asset_path):
     texture = unreal.load_asset(asset_path)
     if texture is None:
         raise RuntimeError("the mosaic could not be imported as %s" % asset_path)
-    wanted = png_width(mosaic)
-    if wanted & (wanted - 1):
-        raise RuntimeError(
-            "the mosaic is %d px wide; the engine only keeps the virtual texture flag (and full mips) on powers of two. "
-            "Make one with ground_cli.py resample." % wanted)
     if texture.blueprint_get_size_x() != wanted or texture.blueprint_get_size_y() != wanted:
         raise RuntimeError("the texture is %d x %d but the mosaic is %d x %d" % (
             texture.blueprint_get_size_x(), texture.blueprint_get_size_y(), wanted, wanted))
