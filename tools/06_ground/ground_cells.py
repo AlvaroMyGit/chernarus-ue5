@@ -280,6 +280,10 @@ def run_cells(
     ):
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise ValueError(f"{label} must be a positive integer")
+    if a9_tile_grid * cells_per_tile != grid_size:
+        raise ValueError(
+            f"A9 tile grid ({a9_tile_grid}) x cells per tile ({cells_per_tile}) must equal the grid size ({grid_size})"
+        )
     terrain_manifest = Path(terrain_manifest)
     material_index = Path(material_index)
     out_dir = Path(out_dir)

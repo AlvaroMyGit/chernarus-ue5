@@ -286,7 +286,8 @@ def _transform_from_texgen(parsed: ParsedRvmat, stage: Stage) -> Tiling:
     ``texGen = n`` and the transform is in the top-level class ``TexGen<n>``.
     """
 
-    texgen = parsed.values.get(f"TexGen{stage.tex_gen}")
+    wanted = f"texgen{stage.tex_gen}"
+    texgen = next((value for key, value in parsed.values.items() if str(key).casefold() == wanted), None)
     if not isinstance(texgen, dict):
         raise ValueError("stage has no TexGen class")
     return _transform_from_values(SimpleNamespace(values=texgen))  # type: ignore[arg-type]

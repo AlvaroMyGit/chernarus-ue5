@@ -268,3 +268,25 @@ def test_tiling_is_read_from_the_texgen_class_a_stage_points_to():
     assert pairs[0].tiling.aside == [7.0, 0.0, 0.0]
     assert pairs[0].tiling.up == [0.0, 7.0, 0.0]
     assert pairs[0].colour.endswith("x_ca.paa") and pairs[0].normal.endswith("x_nopx.paa")
+
+
+def test_six_layer_positions_and_any_texgen_casing():
+    lines = [
+        "PixelShaderID=\"Synthetic\";",
+        "class Stage0 { texture=\"\"; texGen=3; };",
+        "class Stage1 { texture=\"\"; texGen=4; };",
+        "class Stage2 { texture=\"\"; texGen=0; };",
+    ]
+    for position in range(6):
+        lines.append(f'class Stage{3 + 2 * position} {{ texture="a\\s{position}_nopx.paa"; texGen=1; }};')
+        lines.append(f'class Stage{4 + 2 * position} {{ texture="a\\s{position}_ca.paa"; texGen=2; }};')
+    for number in (1, 2):
+        lines.append(
+            f"class texgen{number} {{ class uvTransform {{ aside={{4, 0, 0}}; up={{0, 4, 0}}; dir={{0, 0, 4}}; pos={{0, 0, 0}}; }}; }};"
+        )
+    ids, pairs = ground_layers.parse_material_text(
+        "p_000-000_l00_l01_l02_l03_l04_l05.rvmat", "\n".join(lines)
+    )
+    assert ids == ["l00", "l01", "l02", "l03", "l04", "l05"]
+    assert pairs[5].colour.endswith("s5_ca.paa") and pairs[5].normal.endswith("s5_nopx.paa")
+    assert pairs[5].tiling.aside == [4.0, 0.0, 0.0]
