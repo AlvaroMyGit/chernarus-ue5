@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/ground_layers.schema.json",
+  "title": "Ground layer texture and tiling table",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool_version", "status", "counts", "layers", "conflicts", "missing_files"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "tool_version": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["ok", "failed"] },
+    "counts": { "$ref": "#/$defs/counts" },
+    "layers": { "type": "array", "items": { "$ref": "#/$defs/layer" } },
+    "conflicts": { "type": "array", "items": { "$ref": "#/$defs/conflict" } },
+    "missing_files": { "type": "array", "items": { "$ref": "#/$defs/missing" } }
+  },
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["materials", "decoded", "layers", "textures"],
+      "properties": {
+        "materials": { "type": "integer", "minimum": 0 },
+        "decoded": { "type": "integer", "minimum": 0 },
+        "layers": { "type": "integer", "minimum": 0 },
+        "textures": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "vector": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "tiling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aside", "up", "pos"],
+      "properties": {
+        "aside": { "$ref": "#/$defs/vector" },
+        "up": { "$ref": "#/$defs/vector" },
+        "pos": { "$ref": "#/$defs/vector" }
+      }
+    },
+    "nullable_string": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "null" }
+      ]
+    },
+    "nullable_size": {
+      "anyOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "null" }
+      ]
+    },
+    "nullable_source_size": {
+      "anyOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "null" }
+      ]
+    },
+    "nullable_sha": {
+      "anyOf": [
+        { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        { "type": "null" }
+      ]
+    },
+    "texture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "png", "width", "height", "sha256", "source_size", "source_sha256"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\x00)[\\s\\S]+\\.[pP][aA][aA]$"
+        },
+        "png": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^textures/(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\x00)[\\s\\S]+\\.[pP][nN][gG]$"
+            },
+            { "type": "null" }
+          ]
+        },
+        "width": { "$ref": "#/$defs/nullable_size" },
+        "height": { "$ref": "#/$defs/nullable_size" },
+        "sha256": { "$ref": "#/$defs/nullable_sha" },
+        "source_size": { "$ref": "#/$defs/nullable_source_size" },
+        "source_sha256": { "$ref": "#/$defs/nullable_sha" }
+      }
+    },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "surface", "colour", "normal", "tiling", "material_count"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^l(0[0-9]|1[0-4])$" },
+        "surface": { "type": "string", "minLength": 1 },
+        "colour": { "$ref": "#/$defs/texture" },
+        "normal": { "$ref": "#/$defs/texture" },
+        "tiling": { "$ref": "#/$defs/tiling" },
+        "material_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["colour", "normal", "tiling", "materials"],
+      "properties": {
+        "colour": { "$ref": "#/$defs/texture_source" },
+        "normal": { "$ref": "#/$defs/texture_source" },
+        "tiling": { "$ref": "#/$defs/tiling" },
+        "materials": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "texture_source": {
+      "type": "string",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\x00)[\\s\\S]+\\.[pP][aA][aA]$"
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["layer", "kind", "variants", "materials"],
+      "properties": {
+        "layer": { "type": "string", "pattern": "^l(0[0-9]|1[0-4])$" },
+        "kind": { "type": "string", "enum": ["texture_pair", "tiling"] },
+        "variants": { "type": "array", "items": { "$ref": "#/$defs/variant" }, "minItems": 2 },
+        "materials": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "missing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind", "reason", "materials", "png"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["rvmat", "texture", "png"] },
+        "reason": { "type": "string", "minLength": 1 },
+        "materials": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "png": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^textures/(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\x00)[\\s\\S]+\\.[pP][nN][gG]$"
+            },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

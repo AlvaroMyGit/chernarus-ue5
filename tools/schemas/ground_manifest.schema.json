@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://chernarus-ue5.local/schemas/ground_manifest.schema.json",
-  "title": "North-up ground colour mosaic manifest",
+  "title": "North-up ground mosaic manifest",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -24,7 +24,7 @@
     "failures"
   ],
   "properties": {
-    "schema_version": { "type": "integer", "const": 1 },
+    "schema_version": { "type": "integer", "enum": [1, 2] },
     "kind": { "type": "string", "enum": ["satellite", "mask"] },
     "tile_size_px": { "type": "integer", "minimum": 2 },
     "tile_grid": {
@@ -53,6 +53,12 @@
     },
     "seam_check": { "$ref": "#/$defs/nullable_seam_check" },
     "resampling": { "type": "string", "const": "box" },
+    "channels": {
+      "anyOf": [
+        { "type": "string", "enum": ["rgb", "rgba_unmodified"] },
+        { "type": "null" }
+      ]
+    },
     "tool_version": { "type": "string", "minLength": 1 },
     "status": { "type": "string", "enum": ["ok", "failed"] },
     "outputs": {
@@ -68,6 +74,20 @@
       "items": { "type": "string", "minLength": 1 }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "kind": { "const": "mask" } }
+      },
+      "then": {
+        "required": ["channels"],
+        "properties": {
+          "schema_version": { "const": 2 },
+          "channels": { "const": "rgba_unmodified" }
+        }
+      }
+    }
+  ],
   "$defs": {
     "nullable_seam_check": {
       "anyOf": [
