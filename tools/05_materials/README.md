@@ -187,7 +187,7 @@ permits `missing` for externally produced manifests; this converter emits
 
 ## Slot-only materials
 
-A slot with a resolvable texture or generated CO colour but no usable rvmat becomes a
+A slot with a resolvable texture or generated CO/CA colour but no usable rvmat becomes a
 merged record in the survey's top-level `slot_only` list. "No usable rvmat" means a
 missing file, `default.rvmat` in any letter case, or an empty rvmat part. A found rvmat
 keeps the normal rvmat path. An unresolved slot texture stays only in
@@ -215,9 +215,12 @@ identity, plus one entry per slot-only identity. The rvmat-backed key is
 `-|<rvmat game path>` when the slot has no resolved colour. Slot-only keys use the
 same slot-colour formatting with an empty rvmat part. Every entry retains
 `shader`, `base_color`, `normal`, `orm`, `alpha`, `two_sided`, `notes`, and
-`models`, and adds `rvmat`, `slot_texture`, and `slot_names`. Normal, ORM, alpha,
-and rvmat-level notes are shared by entries with the same rvmat; BaseColor and
-the slot metadata are specific to the entry.
+`models`, and adds `rvmat`, `slot_texture`, and `slot_names`. Normal, ORM, and
+rvmat-level notes are shared by entries with the same rvmat; BaseColor and the
+slot metadata are specific to the entry. Alpha follows the shader mapping except
+for an rvmat-backed constant slot colour: alpha below 1.0 selects `blend` with
+`two_sided` false, alpha 1.0 selects `opaque`, and the BaseColor constant retains
+its alpha.
 
 Both output manifests are validated by pydantic and by the shipped JSON Schema
 before atomic writing. The survey is validated by its pydantic contract before

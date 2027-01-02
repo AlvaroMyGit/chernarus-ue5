@@ -1121,3 +1121,163 @@ def test_slot_only_alpha_uses_converted_source_png(tmp_path):
     )
     assert constant_material.alpha == "blend"
     assert constant_material.two_sided is False
+
+
+def test_ca_generated_colours_decode_and_other_kinds_stay_undecodable():
+    examples = [
+        (
+            "#(argb,8,8,3)color(0,0,0,0.135,ca)",
+            [0.0, 0.0, 0.0, 0.135],
+        ),
+        (
+            "#(argb,8,8,3)color(1,1,1,0.0300,ca)",
+            [1.0, 1.0, 1.0, 0.03],
+        ),
+        (
+            "#(argb,8,8,3)color(0.25,0.25,0.25,0.25,ca)",
+            [0.25, 0.25, 0.25, 0.25],
+        ),
+    ]
+    for procedural, expected in examples:
+        slot = texture_index.parse_slot_name(
+            f"P3D: {procedural} :: absent.rvmat"
+        )
+        assert texture_index._slot_constant(slot) == expected
+
+    unsupported = texture_index.parse_slot_name(
+        "P3D: #(argb,8,8,3)color(0.25,0.25,0.25,0.25,sm) :: absent.rvmat"
+    )
+    assert texture_index._slot_constant(unsupported) is None
+
+
+def test_ca_slot_only_constant_blend_and_undecodable_issue(tmp_path, monkeypatch):
+    ca = "#(argb,8,8,3)color(0,0,0,0.135,ca)"
+    unsupported = "#(argb,8,8,3)color(0.25,0.25,0.25,0.25,sm)"
+    setup = make_slot_only_setup(
+        tmp_path,
+        monkeypatch,
+        {
+            MODEL: [
+                f"P3D: {ca} :: absent.rvmat",
+                f"P3D: {unsupported} :: absent2.rvmat",
+            ]
+        },
+    )
+    run_basic_survey(setup)
+    survey = json.loads(setup["survey"].read_text(encoding="utf-8"))
+    assert len(survey["slot_only"]) == 1
+    assert survey["slot_only"][0]["constant"] == [0.0, 0.0, 0.0, 0.135]
+    assert survey["counts"]["slot_only"] == 1
+    assert survey["counts"]["slot_only_constants"] == 1
+    assert len(survey["slot_issues"]) == 1
+    assert survey["slot_issues"][0]["message"] == (
+        "generated slot colour is not a decodable colour"
+    )
+
+    write_json(setup["mapping"], {"schema_version": 1, "shaders": {}})
+    run_basic_convert(setup)
+    materials = json.loads(
+        (setup["survey"].parent / "materials.json").read_text(encoding="utf-8")
+    )
+    key = "const:0.0,0.0,0.0,0.135|-"
+    material = materials["materials"][key]
+    assert material["rvmat"] is None
+    assert material["shader"] == "none"
+    assert material["base_color"] == {
+        "constant": [0.0, 0.0, 0.0, 0.135]
+    }
+    assert material["alpha"] == "blend"
+    assert material["two_sided"] is False
+    jsonschema.validate(
+        materials,
+        json.loads((TOOLS_DIR / "schemas" / "materials.schema.json").read_text()),
+    )
+
+
+def test_ca_rvmat_constant_merges_and_uses_blend(tmp_path, monkeypatch):
+    ca = "#(argb,8,8,3)color(0,0,0,0.135,ca)"
+    second_model = "dz/test/near/second.p3d"
+    setup = make_slot_only_setup(
+        tmp_path,
+        monkeypatch,
+        {
+            MODEL: [f"P3D: {ca} :: wall.rvmat"],
+            second_model: [f"P3D: {ca} :: WALL.RVMAT.001"],
+        },
+    )
+    run_basic_survey(setup)
+    write_json(
+        setup["mapping"],
+        {
+            "schema_version": 1,
+            "shaders": {
+                "Multi": {
+                    "base_color": {"source": "slot"},
+                    "alpha": "cutout",
+                    "two_sided": True,
+                }
+            },
+        },
+    )
+    run_basic_convert(setup)
+    materials = json.loads(
+        (setup["survey"].parent / "materials.json").read_text(encoding="utf-8")
+    )
+    rvmat = "dz/test/near/wall.rvmat"
+    key = f"const:0.0,0.0,0.0,0.135|{rvmat}"
+    assert set(materials["materials"]) == {key}
+    material = materials["materials"][key]
+    assert material["rvmat"] == rvmat
+    assert material["slot_texture"] is None
+    assert material["base_color"] == {
+        "constant": [0.0, 0.0, 0.0, 0.135]
+    }
+    assert material["alpha"] == "blend"
+    assert material["two_sided"] is False
+    assert len(material["slot_names"]) == 2
+    assert set(material["models"]) == {MODEL, second_model}
+    jsonschema.validate(
+        materials,
+        json.loads((TOOLS_DIR / "schemas" / "materials.schema.json").read_text()),
+    )
+
+
+def test_rvmat_backed_co_constant_alpha_modes():
+    entry = SurveyEntry(
+        game_path="dz/test/near/wall.rvmat",
+        shader="Multi",
+        stages=[],
+        models=[MODEL],
+    )
+    mapping = MappingDocument.model_validate(
+        {
+            "schema_version": 1,
+            "shaders": {
+                "Multi": {
+                    "base_color": {"source": "slot"},
+                    "alpha": "cutout",
+                    "two_sided": True,
+                }
+            },
+        }
+    )
+    for alpha, expected in ((1.0, "opaque"), (0.25, "blend")):
+        procedural = (
+            f"#(argb,8,8,3)color(0.25,0.25,0.25,{alpha},co)"
+        )
+        parsed = texture_index.parse_slot_name(
+            f"P3D: {procedural} :: wall.rvmat"
+        )
+        constant = texture_index._slot_constant(parsed)
+        assert constant is not None
+        slot = texture_index.SurveySlot(
+            constant=constant,
+            slot_names=[f"P3D: {procedural} :: wall.rvmat"],
+            models=[MODEL],
+        )
+        plan = pack_maps._plan_material(entry, mapping, slot)
+        material = pack_maps._material_entry(plan, {})
+        assert material.base_color.constant == constant
+        assert material.alpha == expected
+        # a translucent constant is one sided; an opaque one keeps what the shader plan says
+        assert material.two_sided is (False if expected == "blend" else plan.two_sided)
