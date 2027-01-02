@@ -264,7 +264,7 @@ def test_tiling_is_read_from_the_texgen_class_a_stage_points_to():
         '''
     )
     ids, pairs = ground_layers.parse_material_text("p_000-000_l01.rvmat", text)
-    assert ids[0] == "l01" and ids[1:] == [None, None, None, None]
+    assert ids[0] == "l01" and ids[1:] == [None, None, None, None, None]
     assert pairs[0].tiling.aside == [7.0, 0.0, 0.0]
     assert pairs[0].tiling.up == [0.0, 7.0, 0.0]
     assert pairs[0].colour.endswith("x_ca.paa") and pairs[0].normal.endswith("x_nopx.paa")

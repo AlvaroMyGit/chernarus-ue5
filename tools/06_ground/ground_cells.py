@@ -46,7 +46,7 @@ class ContractModel(BaseModel):
 
 class MaterialRow(ContractModel):
     name: str = Field(min_length=1)
-    layers: list[Optional[str]] = Field(min_length=5, max_length=5)
+    layers: list[Optional[str]] = Field(min_length=6, max_length=6)
 
     @field_validator("layers")
     @classmethod

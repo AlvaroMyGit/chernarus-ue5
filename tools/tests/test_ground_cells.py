@@ -57,8 +57,8 @@ def test_cells_orientation_layers_and_invalid_issues(tmp_path):
     assert payload["grid"][1][2] == 2
     assert payload["grid"][2][1] == -1
     assert payload["grid"][0][3] == -1
-    assert payload["materials"][1]["layers"] == [None, "l01", None, None, None]
-    assert payload["materials"][2]["layers"] == ["l02", None, None, None, None]
+    assert payload["materials"][1]["layers"] == [None, "l01", None, None, None, None]
+    assert payload["materials"][2]["layers"] == ["l02", None, None, None, None, None]
     reasons = {issue["reason"] for issue in payload["issues"]}
     assert {"empty", "unparsable", "index"} <= reasons
     # The known cell at south-up row 1, column 2 belongs to A9 tile (1, 1).

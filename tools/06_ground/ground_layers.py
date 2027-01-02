@@ -207,8 +207,12 @@ def normalize_material_name(value: str) -> str:
     return canonical if has_extension else canonical[: -len(".rvmat")]
 
 
+# The brief assumed five; measured on the island: 6,480 of the 7,192 names have six entries, none more.
+LAYER_POSITIONS = 6
+
+
 def parse_ground_material_name(value: str) -> list[Optional[str]]:
-    """Return five layer positions, padding missing positions and ``n`` with null."""
+    """Return the layer positions (six, the most any material has), padding missing ones and ``n`` with null."""
 
     normalized = normalize_material_name(value)
     basename = normalized.rsplit("/", 1)[-1]
@@ -221,8 +225,8 @@ def parse_ground_material_name(value: str) -> list[Optional[str]]:
         raise ValueError(f"material name does not parse: {value}")
     suffix = match.group(3)
     tokens = suffix.split("_")[1:] if suffix else []
-    if len(tokens) > 5:
-        raise ValueError("ground material has more than five layer positions")
+    if len(tokens) > LAYER_POSITIONS:
+        raise ValueError(f"ground material has more than {LAYER_POSITIONS} layer positions")
     result: list[Optional[str]] = []
     for token in tokens:
         token = token.lower()
@@ -232,7 +236,7 @@ def parse_ground_material_name(value: str) -> list[Optional[str]]:
             result.append(token)
         else:
             raise ValueError(f"invalid ground layer entry: {token}")
-    result.extend([None] * (5 - len(result)))
+    result.extend([None] * (LAYER_POSITIONS - len(result)))
     return result
 
 
