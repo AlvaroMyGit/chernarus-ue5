@@ -8,10 +8,19 @@ Run inside the editor, for example headless:
 (`-ExecCmds` splits on commas and spaces: keep paths free of both, or start the script
 through a small launcher that calls runpy.)
 
-This file grows in steps. Step 1, implemented now, builds the three master materials
-that every material instance of the island will use. Later steps execute the
-`import_plan.json` that slice A5 writes: textures, material instances, static meshes
-with their material slots assigned by index, and a read-back check.
+This file grows in steps.
+
+Step 1 builds the three master materials that every material instance of the island
+will use (`--masters`, the default when no plan is given).
+
+Step 2 executes the textures and materials of the `import_plan.json` that slice A5 writes
+(`--plan FILE --png-root DIR`): imports every PNG the plan names with its sRGB and
+compression settings, and creates one material instance per plan material, with the
+texture or constant of each role. `--limit N` takes the first N materials and only the
+textures they use (sandbox first). A read-back of 25 textures and 25 instances ends the
+run with `RESULT PASS` or `RESULT FAIL`.
+
+Step 3 (later) imports the FBX meshes and assigns their material slots by index.
 
 The master materials (nothing in them comes from the game)
 ----------------------------------------------------------
@@ -32,6 +41,8 @@ Step 1 ends by making a throw-away instance of each master, setting one paramete
 every kind and reading it back; the last log line is `RESULT PASS` or `RESULT FAIL`.
 """
 
+import json
+import random
 import struct
 import sys
 import tempfile
@@ -62,30 +73,66 @@ VECTOR_PARAMETERS = {
 }
 SCALAR_PARAMETERS = ("UseBaseColorTex", "UseNormalTex", "UseORMTex")
 
+# plan role -> (texture parameter, constant parameter, use-texture switch)
+ROLE_PARAMETERS = {
+    "base_color": ("BaseColorTex", "BaseColorConst", "UseBaseColorTex"),
+    "normal": ("NormalTex", "NormalConst", "UseNormalTex"),
+    "orm": ("ORMTex", "ORMConst", "UseORMTex"),
+}
+COMPRESSION = {"default": "TC_DEFAULT", "normalmap": "TC_NORMALMAP", "masks": "TC_MASKS"}
+PLAN_SCHEMA_VERSION = 1
+IMPORT_BATCH = 100
+CHECK_SAMPLES = 25
+
 
 def log(message):
     unreal.log("B8: " + message)
 
 
 def parse_args(argv):
-    options = {"master_root": DEFAULT_MASTER_ROOT, "masters": True, "replace": False}
+    options = {"master_root": DEFAULT_MASTER_ROOT, "masters": None, "replace": False,
+               "plan": None, "png_root": None, "limit": None}
     args = list(argv)
+
+    def value(name):
+        if not args:
+            raise SystemExit("%s needs a value" % name)
+        return args.pop(0)
+
     while args:
         arg = args.pop(0)
         if arg == "--replace":
             options["replace"] = True
+        elif arg == "--masters":
+            options["masters"] = True
         elif arg == "--no-masters":
             options["masters"] = False
         elif arg == "--master-root":
-            if not args:
-                raise SystemExit("--master-root needs a value")
-            options["master_root"] = args.pop(0)
+            options["master_root"] = value(arg)
+        elif arg == "--plan":
+            options["plan"] = value(arg)
+        elif arg == "--png-root":
+            options["png_root"] = value(arg)
+        elif arg == "--limit":
+            text = value(arg)
+            try:
+                options["limit"] = int(text)
+            except ValueError:
+                raise SystemExit("--limit needs a whole number, got %r" % text)
+            if options["limit"] < 1:
+                raise SystemExit("--limit must be at least 1")
         else:
-            raise SystemExit("unknown argument %s\nusage: import_assets.py [--master-root PATH] "
-                             "[--replace] [--no-masters]" % arg)
+            raise SystemExit("unknown argument %s\nusage: import_assets.py [--masters|--no-masters] "
+                             "[--master-root PATH] [--plan FILE --png-root DIR [--limit N]] [--replace]" % arg)
     root = options["master_root"]
     if not root.startswith("/Game/") or root.endswith("/") or " " in root:
         raise SystemExit("--master-root must be a /Game/... folder without spaces or a trailing slash")
+    if (options["plan"] is None) != (options["png_root"] is None):
+        raise SystemExit("--plan and --png-root go together")
+    if options["limit"] is not None and options["plan"] is None:
+        raise SystemExit("--limit only applies with --plan")
+    if options["masters"] is None:  # the masters are step 1: the default only when no plan is given
+        options["masters"] = options["plan"] is None
     return options
 
 
@@ -294,6 +341,193 @@ def check_master(root, name, blend_mode_name, two_sided):
     return problems
 
 
+# ---- step 2: textures and material instances ------------------------------------
+
+def load_plan(path):
+    """Read import_plan.json and refuse one that cannot be executed safely."""
+    plan = json.loads(Path(path).read_text(encoding="utf-8"))
+    if plan.get("schema_version") != PLAN_SCHEMA_VERSION:
+        raise SystemExit("import plan schema_version %r is not %d" % (plan.get("schema_version"), PLAN_SCHEMA_VERSION))
+    for key in ("textures", "materials", "meshes", "summary"):
+        if key not in plan:
+            raise SystemExit("import plan has no %r" % key)
+    collisions = [p for p in plan["summary"].get("problems", []) if "collision" in p.lower()]
+    if collisions:
+        raise SystemExit("import plan has asset path collisions, refusing: %s" % collisions[0])
+    return plan
+
+
+def select_plan(plan, limit):
+    """The first `limit` materials and only the textures they use (all of them when no limit)."""
+    materials = plan["materials"]
+    textures = plan["textures"]
+    if limit is not None:
+        materials = materials[:limit]
+        used = {m[role]["texture"] for m in materials for role in ROLE_PARAMETERS if "texture" in (m.get(role) or {})}
+        textures = [t for t in textures if t["asset_path"] in used]
+    return textures, materials
+
+
+def split_asset_path(asset_path):
+    folder, _, name = asset_path.rpartition("/")
+    return folder, name
+
+
+def import_textures(textures, png_root, replace):
+    """Import every PNG at its planned asset path. Returns (imported, skipped, problems)."""
+    library = unreal.EditorAssetLibrary
+    todo, skipped, problems = [], 0, []
+    for entry in textures:
+        path = entry["asset_path"]
+        source = Path(png_root) / entry["png"]
+        if not source.is_file():
+            problems.append("missing PNG %s" % entry["png"])
+            continue
+        if library.does_asset_exist(path):
+            if not replace:
+                skipped += 1
+                continue
+            library.delete_asset(path)
+        todo.append((entry, source))
+
+    imported = 0
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    for start in range(0, len(todo), IMPORT_BATCH):
+        batch = todo[start:start + IMPORT_BATCH]
+        tasks = []
+        for entry, source in batch:
+            folder, name = split_asset_path(entry["asset_path"])
+            task = unreal.AssetImportTask()
+            task.set_editor_property("filename", str(source))
+            task.set_editor_property("destination_path", folder)
+            task.set_editor_property("destination_name", name)
+            task.set_editor_property("automated", True)
+            task.set_editor_property("save", False)
+            task.set_editor_property("replace_existing", True)
+            tasks.append(task)
+        tools.import_asset_tasks(tasks)
+        for entry, _ in batch:
+            texture = unreal.load_asset(entry["asset_path"])
+            if texture is None:
+                problems.append("import failed for %s" % entry["asset_path"])
+                continue
+            apply_texture_settings(texture, entry)
+            library.save_asset(entry["asset_path"])
+            imported += 1
+        log("textures %d of %d" % (min(start + IMPORT_BATCH, len(todo)), len(todo)))
+    return imported, skipped, problems
+
+
+def apply_texture_settings(texture, entry):
+    texture.set_editor_property("srgb", bool(entry["srgb"]))
+    texture.set_editor_property("compression_settings",
+                                getattr(unreal.TextureCompressionSettings, COMPRESSION[entry["compression"]]))
+
+
+def set_role(instance, role, value, problems, key):
+    """Write one role of a plan material into an instance: texture, constant or default."""
+    mel = unreal.MaterialEditingLibrary
+    texture_name, const_name, use_name = ROLE_PARAMETERS[role]
+    if not value or value.get("default"):
+        return
+    if "texture" in value:
+        texture = unreal.load_asset(value["texture"])
+        if texture is None:
+            problems.append("%s: texture %s is not imported" % (key, value["texture"]))
+            return
+        mel.set_material_instance_texture_parameter_value(instance, texture_name, texture)
+        mel.set_material_instance_scalar_parameter_value(instance, use_name, 1.0)
+    else:
+        mel.set_material_instance_vector_parameter_value(instance, const_name, unreal.LinearColor(*value["constant"]))
+        mel.set_material_instance_scalar_parameter_value(instance, use_name, 0.0)
+
+
+def create_instances(materials, master_root, replace):
+    """One MaterialInstanceConstant per plan material. Returns (created, skipped, problems)."""
+    library = unreal.EditorAssetLibrary
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    masters = {name: unreal.load_asset("%s/%s" % (master_root, name)) for name, _, _ in MASTERS}
+    defaults = {name: two_sided for name, _, two_sided in MASTERS}
+    problems = []
+    for name, asset in masters.items():
+        if asset is None:
+            raise SystemExit("master %s/%s does not exist; run with --masters first" % (master_root, name))
+    created = skipped = 0
+    for index, plan_material in enumerate(materials):
+        path = plan_material["asset_path"]
+        if library.does_asset_exist(path):
+            if not replace:
+                skipped += 1
+                continue
+            library.delete_asset(path)
+        folder, name = split_asset_path(path)
+        instance = tools.create_asset(name, folder, unreal.MaterialInstanceConstant,
+                                      unreal.MaterialInstanceConstantFactoryNew())
+        if instance is None:
+            problems.append("could not create %s" % path)
+            continue
+        master_name = plan_material["master"]
+        instance.set_editor_property("parent", masters[master_name])
+        for role in ROLE_PARAMETERS:
+            set_role(instance, role, plan_material.get(role), problems, plan_material["key"])
+        if bool(plan_material["two_sided"]) != defaults[master_name]:
+            overrides = instance.get_editor_property("base_property_overrides")
+            overrides.set_editor_property("override_two_sided", True)
+            overrides.set_editor_property("two_sided", bool(plan_material["two_sided"]))
+            instance.set_editor_property("base_property_overrides", overrides)
+        unreal.MaterialEditingLibrary.update_material_instance(instance)
+        library.save_asset(path)
+        created += 1
+        if (index + 1) % 200 == 0:
+            log("material instances %d of %d" % (index + 1, len(materials)))
+    return created, skipped, problems
+
+
+def check_imports(textures, materials, master_root):
+    """Read a fixed-seed sample back and compare it with the plan."""
+    rng = random.Random(20270102)
+    problems = []
+    mel = unreal.MaterialEditingLibrary
+    for entry in rng.sample(textures, min(CHECK_SAMPLES, len(textures))):
+        texture = unreal.load_asset(entry["asset_path"])
+        if texture is None:
+            problems.append("texture %s is missing" % entry["asset_path"])
+            continue
+        if bool(texture.get_editor_property("srgb")) != bool(entry["srgb"]):
+            problems.append("%s: wrong sRGB flag" % entry["asset_path"])
+        want = getattr(unreal.TextureCompressionSettings, COMPRESSION[entry["compression"]])
+        if texture.get_editor_property("compression_settings") != want:
+            problems.append("%s: wrong compression" % entry["asset_path"])
+    for plan_material in rng.sample(materials, min(CHECK_SAMPLES, len(materials))):
+        path = plan_material["asset_path"]
+        instance = unreal.load_asset(path)
+        if instance is None:
+            problems.append("instance %s is missing" % path)
+            continue
+        parent = instance.get_editor_property("parent")
+        if parent is None or parent.get_name() != plan_material["master"]:
+            problems.append("%s: wrong parent" % path)
+        for role, (texture_name, const_name, use_name) in ROLE_PARAMETERS.items():
+            value = plan_material.get(role) or {}
+            if "texture" in value:
+                got = mel.get_material_instance_texture_parameter_value(instance, texture_name)
+                if got is None or got.get_path_name().split(".")[0] != value["texture"]:
+                    problems.append("%s: %s does not read back" % (path, texture_name))
+                if mel.get_material_instance_scalar_parameter_value(instance, use_name) != 1.0:
+                    problems.append("%s: %s is not 1" % (path, use_name))
+            elif "constant" in value:
+                got = mel.get_material_instance_vector_parameter_value(instance, const_name)
+                if any(abs(a - b) > 1e-5 for a, b in zip((got.r, got.g, got.b, got.a), value["constant"])):
+                    problems.append("%s: %s does not read back" % (path, const_name))
+                if mel.get_material_instance_scalar_parameter_value(instance, use_name) != 0.0:
+                    problems.append("%s: %s is not 0" % (path, use_name))
+        if bool(instance.get_editor_property("base_property_overrides").get_editor_property("override_two_sided")):
+            if bool(instance.get_editor_property("base_property_overrides").get_editor_property("two_sided")) \
+                    != bool(plan_material["two_sided"]):
+                problems.append("%s: two sided override differs from the plan" % path)
+    return problems
+
+
 def main(argv):
     options = parse_args(argv)
     passed = True
@@ -304,6 +538,19 @@ def main(argv):
             for problem in problems:
                 log("PROBLEM " + problem)
             passed = passed and not problems
+    if options["plan"]:
+        plan = load_plan(options["plan"])
+        textures, materials = select_plan(plan, options["limit"])
+        log("plan: %d textures, %d materials (of %d and %d)"
+            % (len(textures), len(materials), len(plan["textures"]), len(plan["materials"])))
+        imported, skipped, problems = import_textures(textures, options["png_root"], options["replace"])
+        log("textures: %d imported, %d already there" % (imported, skipped))
+        created, skipped_m, more = create_instances(materials, options["master_root"], options["replace"])
+        log("material instances: %d created, %d already there" % (created, skipped_m))
+        problems += more + check_imports(textures, materials, options["master_root"])
+        for problem in problems:
+            log("PROBLEM " + problem)
+        passed = passed and not problems
     log("RESULT PASS" if passed else "RESULT FAIL")
     if not passed:
         raise SystemExit("import_assets checks failed; see the log above")
