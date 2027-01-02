@@ -70,7 +70,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | mirrored objects, scale axis order, 480 m placement shards with an index. Described in `docs/briefs/A1-placements-hardening.md` | done (PR 12) |
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | the five loot economy XML files to validated JSON, and `verify-instances`, which checks loot positions against the placed objects. Brief: `docs/briefs/A2-cle-parsers.md` | done (PR 14, PR 15) |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`. Brief: `docs/briefs/A3-blender-convert.md`. Geometry only, textures and materials are A4 | done (PR 19). 700 of 703 Cherno models convert; the 3 failures are tents with an empty first LOD. Bounding centre subtracted (`docs/contracts/mesh_axes.md`) |
-| A4 | Materials and textures | `vibe/materials-textures-dbc11f` | `.paa` to PNG, `.rvmat` to `materials.json`, `_co`/`_nohq`/`_smdi` remapped to BaseColor, Normal and ORM (AGENTS.md section 5). Brief still to write | not started |
+| A4 | Materials and textures | `vibe/materials-textures-dbc11f` | `.paa` to PNG, `.rvmat` to `materials.json`, `_co`/`_nohq`/`_smdi` remapped to BaseColor, Normal and ORM (AGENTS.md section 5). Brief: `docs/briefs/A4-materials-textures.md`. Offline files only; the Unreal import is Claude's follow-up | wip |
 
 ### Track B: Claude
 
@@ -82,6 +82,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | done |
 | B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | done (PR 21). All nine Cherno shards, 700 real meshes from A3 plus 3 placeholders; 214 of 214 sampled instances match. Asset paths: `docs/contracts/ue_asset_paths.md` |
 | B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | ready (A2 done) |
+| B6 | Full-map terrain | `claude/full-map-terrain` | whole-island Landscape (2048 samples at 7.5 m, -232 to +550 m) in a World Partition level with a simple height-tinted material. Needs a new height encoding (the current one clips above 512 m) and a full-map exporter | wip |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
 
