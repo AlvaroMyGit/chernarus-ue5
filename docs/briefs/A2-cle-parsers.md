@@ -97,7 +97,9 @@ Things the real data does that a careless parser gets wrong:
     container. Keep both as written, in file order, and count the surplus
     container categories as `repeated_container_categories`. Every other
     duplicate name **within the same parent** is an error, ignoring letter case
-    (this includes two types). The same usage or value may appear under several
+    (this includes two types). The one exception is `mapgrouppos.xml`: many
+    `<group name="...">` entries under `<map>` share a name, because each is
+    one placed instance. Keep them all, in file order. The same usage or value may appear under several
     `user` aliases, and several proxies may share a `type`.
 11. `dechance` is not limited to 1: the largest real value is `1.3`.
 12. Except for `quantmin`/`quantmax` of `-1`, these are never negative:
@@ -156,7 +158,9 @@ Only `loot_types.json` is meant for the built-in UE DataTable importer.
   `{group name: model path}`, without unmatched groups.
 
 Validate every output with pydantic before writing, and ship a matching JSON
-schema. The schemas set `additionalProperties: false`.
+schema. The schemas set `additionalProperties: false`, except that
+`classname_model_map.schema.json` has group names as keys: use
+`patternProperties` with string values and `additionalProperties: false`.
 
 ## Commands
 
