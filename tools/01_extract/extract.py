@@ -87,6 +87,7 @@ def cmd_placements(args: argparse.Namespace) -> dict:
         tile_name=args.tile,
         tiles=tiles,
         shard_dir=args.shard_dir,
+        exclude_groups=args.exclude_group,
     )
 
 
@@ -283,6 +284,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--tiles-file",
         type=Path,
         help="override tile presets JSON (default: bundled sandbox_tiles.json)",
+    )
+    placements.add_argument(
+        "--exclude-group",
+        action="append",
+        choices=("vegetation", "roads", "rocks", "structures", "other"),
+        help="leave this census group out of the shards (repeatable; needs --shard-dir), "
+        "for example --exclude-group vegetation",
     )
     add_common_flags(placements)
     placements.set_defaults(func=cmd_placements)

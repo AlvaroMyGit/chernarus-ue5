@@ -268,6 +268,22 @@ def _existing_shard_files(shard_dir: Path) -> set[str]:
     }
 
 
+def _group_of(model: str) -> str:
+    # Imported here: census pulls in the A3 code and needs its import paths set up.
+    from census import group_for_model
+
+    return group_for_model(model)
+
+
+def _checked_exclude_groups(groups: Optional[Sequence[str]]) -> tuple[str, ...]:
+    from census import GROUPS
+
+    unknown = sorted(set(groups or ()) - set(GROUPS))
+    if unknown:
+        raise ValueError(f"unknown group {unknown[0]!r}; use one of {', '.join(GROUPS)}")
+    return tuple(sorted(set(groups or ())))
+
+
 def _shard_report(
     input_path: Path,
     shard_dir: Path,
@@ -311,6 +327,7 @@ def _run_sharded_placements(
     force: bool,
     tile_name: Optional[str],
     tiles: Optional[dict],
+    excluded: Sequence[str] = (),
 ) -> dict:
     input_path = Path(input_path)
     shard_dir = Path(shard_dir)
@@ -330,6 +347,7 @@ def _run_sharded_placements(
         "tiles": json.dumps(tiles or {}, sort_keys=True, default=str),
         "shard_size_m": config.PLACEMENT_SHARD_SIZE_M,
         "shard_count": config.PLACEMENT_SHARD_COUNT,
+        "exclude_groups": list(excluded),
     }
     entry = cache.get(cache_key)
 
@@ -360,6 +378,7 @@ def _run_sharded_placements(
             "schema_version": SCHEMA_VERSION,
             "shard_size_m": config.PLACEMENT_SHARD_SIZE_M,
             "shard_count": config.PLACEMENT_SHARD_COUNT,
+            "exclude_groups": list(excluded),
         }
         if not dry_run:
             shard_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -373,12 +392,16 @@ def _run_sharded_placements(
 
         objects_in = 0
         objects_out = 0
+        objects_excluded = 0
         non_uniform_in = 0
         non_uniform_out = 0
         for obj in reader:
             objects_in += 1
             non_uniform_in += int(_non_uniform(obj.scale))
             if bbox is not None and not in_bbox(obj.position, bbox):
+                continue
+            if excluded and _group_of(obj.type) in excluded:
+                objects_excluded += 1
                 continue
             ue_obj = _ue5_placement(obj)
             objects_out += 1
@@ -388,6 +411,8 @@ def _run_sharded_placements(
         report = _shard_report(
             input_path, shard_dir, tile, index, non_uniform_in, non_uniform_out, dry_run
         )
+        report["exclude_groups"] = list(excluded)
+        report["objects_excluded_by_group"] = objects_excluded
 
         if not dry_run:
             temporary_index = temporary_dir / "shards_index.json"
@@ -446,9 +471,13 @@ def run_placements(
     tile_name: Optional[str] = None,
     tiles: Optional[dict] = None,
     shard_dir: Optional[Path] = None,
+    exclude_groups: Optional[Sequence[str]] = None,
 ) -> dict:
     input_path = Path(input_path)
     bbox = _canonical_bbox(bbox)
+    excluded = _checked_exclude_groups(exclude_groups)
+    if excluded and shard_dir is None:
+        raise ValueError("--exclude-group needs --shard-dir")
     if shard_dir is not None:
         if output_path is not None:
             raise ValueError("pass either --output or --shard-dir, not both")
@@ -461,6 +490,7 @@ def run_placements(
             force,
             tile_name,
             tiles,
+            excluded,
         )
     if output_path is None:
         raise ValueError("placements requires --output or --shard-dir")
