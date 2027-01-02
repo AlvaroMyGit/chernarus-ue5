@@ -34,10 +34,10 @@ mask channels, you only carry them through faithfully and record the layer table
   with **row 0 at the south edge** (the manifest says `south_up`). Tile `(I, J)` of A9 (`I` east index,
   `J` counted from the north edge) covers cell columns `8 I .. 8 I + 7` and cell rows
   `255 - 8 J - 7 .. 255 - 8 J` (south-up row numbers).
-- A ground material name is `p_CCC-RRR_<a>_<b>_<c>_<d>_<e>` with up to five entries, each `lNN`
+- A ground material name is `p_CCC-RRR_<a>_<b>_<c>_<d>_<e>_<f>` with up to six entries (measured on the island: 6,480 of the 7,192 names have six, none more), each `lNN`
   (NN from 00 to 14) or `n` (no layer); a few names have fewer entries. In the decoded text, Stage 0 is the
-  satellite tile, Stage 1 the mask tile, Stage 2 a dummy, and then the five layers come as pairs of stages
-  (3/4, 5/6, 7/8, 9/10, 11/12): the even one of a pair is the normal map (`..._nopx.paa`), the odd one the
+  satellite tile, Stage 1 the mask tile, Stage 2 a dummy, and then the layers come as pairs of stages
+  (3/4, 5/6, 7/8, 9/10, 11/12, 13/14): the even one of a pair is the normal map (`..._nopx.paa`), the odd one the
   colour map (`..._ca.paa`), or an empty `texture=""` for `n`. The same `lNN` should always mean the same
   texture pair; the tool must **check** that and report any conflict. Each layer pair also has a `uvTransform`
   (`aside`, `up`, `pos`) that gives the tiling; carry it into the manifest.
@@ -57,10 +57,10 @@ mask channels, you only carry them through faithfully and record the layer table
      conflicts (an id that maps to two different texture pairs) and of missing files. A conflict or a
      missing file makes the run fail at the end, after everything else is written.
 2. `cells`: `--terrain-manifest FILE --material-index FILE --out-dir DIR [--layers-json FILE]`.
-   - For each of the 256 x 256 cells write its material name and its five layer ids (`null` for `n` or a
+   - For each of the 256 x 256 cells write its material name and its six layer ids (`null` for `n` or a
      missing position), in a compact JSON: `cell_layers.json` with a header (grid size, cell size 60 m,
      orientation statement "row 0 = south edge, column 0 = west edge"), a table of distinct materials
-     (name, five ids) and the 256 x 256 grid of indices into that table (row-major, south-up, as in the
+     (name, six ids) and the 256 x 256 grid of indices into that table (row-major, south-up, as in the
      source). Cells whose index is 0 (the empty string) or whose material name does not parse are listed,
      not hidden. Validate with a schema `tools/schemas/cell_layers.schema.json`.
    - Also write `cell_layers.png`: a 256 x 256 16-bit greyscale image of the material-table index per
