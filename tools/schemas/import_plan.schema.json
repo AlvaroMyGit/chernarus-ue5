@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/import_plan.schema.json",
+  "title": "Unreal asset import plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "textures", "materials", "meshes", "summary"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "textures": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/texture" }
+    },
+    "materials": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/material" }
+    },
+    "meshes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/mesh" }
+    },
+    "summary": { "$ref": "#/$defs/summary" }
+  },
+  "$defs": {
+    "texture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["png", "asset_path", "kind", "srgb", "compression"],
+      "properties": {
+        "png": {
+          "type": "string",
+          "pattern": "^textures/(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.png$"
+        },
+        "asset_path": {
+          "type": "string",
+          "pattern": "^/Game/Textures/[a-z0-9_/-]+$"
+        },
+        "kind": { "type": "string", "enum": ["bc", "n", "orm"] },
+        "srgb": { "type": "boolean" },
+        "compression": { "type": "string", "enum": ["default", "normalmap", "masks"] }
+      }
+    },
+    "material_role": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["texture"],
+          "properties": {
+            "texture": {
+              "type": "string",
+              "pattern": "^/Game/Textures/[a-z0-9_/-]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["constant"],
+          "properties": {
+            "constant": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default"],
+          "properties": {
+            "default": { "type": "boolean", "const": true }
+          }
+        }
+      ]
+    },
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "asset_path",
+        "master",
+        "two_sided",
+        "shader",
+        "base_color",
+        "normal",
+        "orm"
+      ],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "asset_path": {
+          "type": "string",
+          "pattern": "^/Game/Materials/Instances/MI_[a-z0-9_-]+$"
+        },
+        "master": {
+          "type": "string",
+          "enum": ["M_Chernarus_Opaque", "M_Chernarus_Cutout", "M_Chernarus_Blend"]
+        },
+        "two_sided": { "type": "boolean" },
+        "shader": { "type": "string", "minLength": 1 },
+        "base_color": { "$ref": "#/$defs/material_role" },
+        "normal": { "$ref": "#/$defs/material_role" },
+        "orm": { "$ref": "#/$defs/material_role" }
+      }
+    },
+    "mesh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "fbx", "asset_path", "slots"],
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*\\x00)[\\s\\S]+\\.[pP]3[dD]$"
+        },
+        "fbx": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^fbx/(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.fbx$"
+            },
+            { "type": "null" }
+          ]
+        },
+        "asset_path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^/Game/Meshes/[a-z0-9_/-]+$"
+            },
+            { "type": "null" }
+          ]
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "type": "string", "minLength": 1 },
+              { "type": "null" }
+            ]
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "textures",
+        "materials",
+        "meshes",
+        "slots",
+        "problem_count",
+        "problem_ratio",
+        "problems"
+      ],
+      "properties": {
+        "textures": { "type": "integer", "minimum": 0 },
+        "materials": { "type": "integer", "minimum": 0 },
+        "meshes": { "type": "integer", "minimum": 0 },
+        "slots": { "type": "integer", "minimum": 0 },
+        "problem_count": { "type": "integer", "minimum": 0 },
+        "problem_ratio": { "type": "number", "minimum": 0 },
+        "problems": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
