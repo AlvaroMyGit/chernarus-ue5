@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import runpy
 import sys
 import tempfile
 from collections import Counter
@@ -35,11 +36,14 @@ _CONVERT_DIR = Path(__file__).resolve().parents[1] / "02_blender_convert"
 if str(_CONVERT_DIR) not in sys.path:
     sys.path.insert(0, str(_CONVERT_DIR))
 
-from paths import model_key  # noqa: E402
+from convert_common import write_json_atomic  # noqa: E402
+from model_list import ModelsList  # noqa: E402
+from paths import model_key, normalize_model_path  # noqa: E402
 from resolve import UnpackedResolver  # noqa: E402
 
 GROUPS = ("vegetation", "roads", "rocks", "structures", "other")
-SCHEMA_VERSION = 1
+LIST_STATUSES = ("ok", "failed", "absent")
+SCHEMA_VERSION = 2
 
 
 class _ReportModel(BaseModel):
@@ -133,12 +137,26 @@ class TopModel(_ReportModel):
     objects: int = Field(ge=1)
 
 
+class AssetPathCollision(_ReportModel):
+    asset_path: str = Field(min_length=1)
+    models: list[str] = Field(min_length=2)
+
+
+class OtherObjectRow(_ReportModel):
+    model: str = Field(min_length=1)
+    category: str = Field(min_length=1)
+    objects: int = Field(ge=1)
+
+
 class CensusReport(_ReportModel):
-    schema_version: Literal[1] = SCHEMA_VERSION
+    schema_version: Literal[2] = SCHEMA_VERSION
     summary: Summary
     groups: GroupCounts
     categories: dict[str, CountRow]
     models: list[ModelRow]
+    asset_path_collisions: list[AssetPathCollision]
+    invalid_asset_names: list[str]
+    other_objects: list[OtherObjectRow]
     unresolved_folders: list[UnresolvedRow]
     cells: Cells
     models_per_object_top: list[TopModel]
@@ -193,6 +211,121 @@ def classify_model(value: str) -> tuple[str, str]:
 
     normalized = normalize_census_model(value)
     return category_for_model(normalized), group_for_model(normalized)
+
+
+def _load_mesh_asset_path():
+    """Load the B4 pure helper without starting its Unreal entry point."""
+
+    script = (
+        Path(__file__).resolve().parents[2]
+        / "ChernarusUE5"
+        / "Content"
+        / "Python"
+        / "assemble_world.py"
+    )
+    saved = sys.modules.get("unreal")
+    sys.modules.pop("unreal", None)
+    try:
+        namespace = runpy.run_path(
+            str(script), init_globals={"ASSEMBLE_WORLD_IMPORT_ONLY": True}
+        )
+        return namespace["mesh_asset_path"]
+    finally:
+        if saved is not None:
+            sys.modules["unreal"] = saved
+        else:
+            sys.modules.pop("unreal", None)
+
+
+def _asset_path_diagnostics(model_rows: Sequence[dict]) -> tuple[list[dict], list[str]]:
+    mesh_asset_path = _load_mesh_asset_path()
+    by_path: dict[str, list[str]] = {}
+    invalid: list[str] = []
+    for row in model_rows:
+        model = row["model"]
+        asset_path = mesh_asset_path(model)
+        if asset_path is None:
+            invalid.append(model)
+        else:
+            by_path.setdefault(asset_path, []).append(model)
+    collisions = [
+        {"asset_path": asset_path, "models": sorted(models)}
+        for asset_path, models in sorted(by_path.items())
+        if len(models) > 1
+    ]
+    return collisions, sorted(invalid)
+
+
+def _list_model_path(value: str) -> str:
+    """Return the lower-case DayZ spelling accepted by the A3 list model."""
+
+    return normalize_model_path(value).lower().replace("/", "\\")
+
+
+def _build_models_list(
+    model_rows: Sequence[dict],
+    groups: Sequence[str] = (),
+    statuses: Sequence[str] = (),
+    resolvable_only: bool = False,
+    limit: Optional[int] = None,
+) -> ModelsList:
+    selected = [
+        row
+        for row in model_rows
+        if (not groups or row["group"] in groups)
+        and (not statuses or row["status"] in statuses)
+        and (not resolvable_only or row["resolvable"] is True)
+    ]
+    if limit is not None:
+        selected = sorted(
+            selected, key=lambda row: (-row["objects"], row["model"])
+        )[:limit]
+    rows = [
+        {"model": _list_model_path(row["model"]), "object_count": row["objects"]}
+        for row in selected
+    ]
+    rows.sort(key=lambda row: row["model"])
+    return ModelsList.model_validate(
+        {
+            "schema_version": 1,
+            "object_count": sum(row["object_count"] for row in rows),
+            "model_count": len(rows),
+            "models": rows,
+        }
+    )
+
+
+def _checked_list_options(
+    models_list: Optional[Path],
+    models_manifest: Optional[Path],
+    unpacked_root: Optional[Path],
+    groups: Optional[Sequence[str]],
+    statuses: Optional[Sequence[str]],
+    resolvable_only: bool,
+    limit: Optional[int],
+) -> tuple[tuple[str, ...], tuple[str, ...], bool, Optional[int]]:
+    groups = tuple(groups or ())
+    statuses = tuple(statuses or ())
+    unknown_groups = sorted(set(groups) - set(GROUPS))
+    if unknown_groups:
+        raise ValueError(f"unknown --list-group value: {unknown_groups[0]}")
+    unknown_statuses = sorted(set(statuses) - set(LIST_STATUSES))
+    if unknown_statuses:
+        raise ValueError(f"unknown --list-status value: {unknown_statuses[0]}")
+    if statuses and models_manifest is None:
+        raise ValueError("--list-status requires --models-manifest")
+    if resolvable_only and unpacked_root is None:
+        raise ValueError("--list-resolvable-only requires --unpacked-root")
+    if limit is not None and (
+        isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
+    ):
+        raise ValueError("--list-limit must be a non-negative integer")
+    if (
+        models_list is None
+        and (groups or statuses or resolvable_only or limit is not None)
+    ):
+        raise ValueError("list filters require --models-list")
+    return groups, statuses, bool(resolvable_only), limit
 
 
 def percentile(values: Sequence[float], fraction: float) -> float:
@@ -346,6 +479,20 @@ class _Accumulator:
                 }
             )
 
+        collisions, invalid_asset_names = _asset_path_diagnostics(model_rows)
+        other_objects = sorted(
+            (
+                {
+                    "model": row["model"],
+                    "category": row["category"],
+                    "objects": row["objects"],
+                }
+                for row in model_rows
+                if row["group"] == "other" and row["objects"] >= 1
+            ),
+            key=lambda row: (-row["objects"], row["model"]),
+        )
+
         groups = {name: {"models": 0, "objects": 0} for name in GROUPS}
         categories: dict[str, dict] = {}
         unresolved: dict[str, dict] = {}
@@ -394,6 +541,9 @@ class _Accumulator:
             "groups": groups,
             "categories": categories,
             "models": model_rows,
+            "asset_path_collisions": collisions,
+            "invalid_asset_names": invalid_asset_names,
+            "other_objects": other_objects,
             "unresolved_folders": unresolved_folders,
             "cells": {
                 "cell_size_m": self.cell_size_m,
@@ -454,9 +604,36 @@ def _check_existing_output(output: Path) -> None:
     if not output.exists():
         return
     try:
-        CensusReport.model_validate_json(output.read_text(encoding="utf-8"))
+        document = json.loads(output.read_text(encoding="utf-8"))
     except Exception as error:
         raise ValueError(f"refusing to overwrite unrecognized census output: {output}") from error
+    if not isinstance(document, dict) or "schema_version" not in document:
+        raise ValueError(f"refusing to overwrite unrecognized census output: {output}")
+    if document["schema_version"] != SCHEMA_VERSION:
+        raise ValueError(
+            f"unsupported census schema version {document['schema_version']!r} "
+            f"(need {SCHEMA_VERSION}): {output}"
+        )
+    try:
+        CensusReport.model_validate(document)
+    except Exception as error:
+        raise ValueError(f"refusing to overwrite unrecognized census output: {output}") from error
+
+
+def _check_models_list_output(output: Path) -> None:
+    if output.is_symlink() or (output.exists() and not output.is_file()):
+        raise ValueError(f"models list output must be a regular file: {output}")
+    if not output.exists():
+        return
+    try:
+        ModelsList.model_validate_json(output.read_text(encoding="utf-8"))
+    except Exception as error:
+        raise ValueError(f"refusing to overwrite unrecognized models list: {output}") from error
+
+
+def _write_models_list(output: Path, models: ModelsList) -> None:
+    validated = ModelsList.model_validate(models.model_dump(mode="json"))
+    write_json_atomic(output, validated.model_dump(mode="json"))
 
 
 def _write_report(output: Path, report: dict) -> None:
@@ -491,7 +668,11 @@ def _run_report(
     force: bool,
     report: Optional[dict] = None,
     skipped: bool = False,
+    list_request: Optional[dict] = None,
+    list_models: Optional[ModelsList] = None,
 ) -> dict:
+    list_request = list_request or {}
+    models_list = list_request.get("output")
     return {
         "command": "census",
         "source": str(source),
@@ -503,6 +684,20 @@ def _run_report(
         "unpacked_root": str(unpacked_root) if unpacked_root is not None else None,
         "object_count": report["summary"]["object_count"] if report else None,
         "model_count": report["summary"]["model_count"] if report else None,
+        "models_list": str(models_list) if models_list is not None else None,
+        "models_list_model_count": (
+            list_models.model_count if list_models is not None else None
+        ),
+        "models_list_object_count": (
+            list_models.object_count if list_models is not None else None
+        ),
+        "models_list_empty": (
+            list_models.model_count == 0 if list_models is not None else None
+        ),
+        "list_groups": list(list_request.get("groups", ())),
+        "list_statuses": list(list_request.get("statuses", ())),
+        "list_resolvable_only": bool(list_request.get("resolvable_only", False)),
+        "list_limit": list_request.get("limit"),
         "dry_run": dry_run,
         "force": force,
         "skipped": skipped,
@@ -521,17 +716,45 @@ def run_census(
     cell_size: float = 480.0,
     dry_run: bool = False,
     force: bool = False,
+    models_list: Optional[Path] = None,
+    list_groups: Optional[Sequence[str]] = None,
+    list_statuses: Optional[Sequence[str]] = None,
+    list_resolvable_only: bool = False,
+    list_limit: Optional[int] = None,
 ) -> dict:
-    """Census one WRP, optionally filtered, and write one validated JSON report."""
+    """Census one WRP, optionally filtered, and write validated JSON outputs."""
 
     source = Path(source)
     output = Path(output)
     models_manifest = Path(models_manifest) if models_manifest is not None else None
     unpacked_root = Path(unpacked_root) if unpacked_root is not None else None
+    models_list = Path(models_list) if models_list is not None else None
+    list_groups, list_statuses, list_resolvable_only, list_limit = _checked_list_options(
+        models_list,
+        models_manifest,
+        unpacked_root,
+        list_groups,
+        list_statuses,
+        list_resolvable_only,
+        list_limit,
+    )
+    list_request = {
+        "output": models_list,
+        "groups": list_groups,
+        "statuses": list_statuses,
+        "resolvable_only": list_resolvable_only,
+        "limit": list_limit,
+    }
     if not source.is_file():
         raise ValueError(f"source WRP not found: {source}")
     if source.resolve() == output.resolve():
         raise ValueError("output must not overwrite the source WRP")
+    if models_list is not None:
+        protected = {source.resolve(), output.resolve()}
+        if models_manifest is not None:
+            protected.add(models_manifest.resolve())
+        if models_list.resolve() in protected:
+            raise ValueError("models list output must not overwrite an input or the report")
     if reader_path is not None and not Path(reader_path).is_dir():
         raise ValueError(f"WRP reader directory not found: {reader_path}")
     if unpacked_root is not None and not unpacked_root.is_dir():
@@ -548,7 +771,9 @@ def run_census(
     ):
         raise ValueError("bbox contains a non-finite value")
     _check_existing_output(output)
-    statuses = _load_statuses(models_manifest)
+    if models_list is not None:
+        _check_models_list_output(models_list)
+    manifest_statuses = _load_statuses(models_manifest)
     resolver = _make_resolver(unpacked_root)
 
     if dry_run:
@@ -562,6 +787,7 @@ def run_census(
             unpacked_root,
             True,
             force,
+            list_request=list_request,
         )
 
     cache_path = output.parent / CACHE_FILENAME
@@ -594,6 +820,16 @@ def run_census(
         except Exception:
             cached_report = None
         if cached_report is not None and entry.get("report") == cached_report:
+            list_models = None
+            if models_list is not None:
+                list_models = _build_models_list(
+                    cached_report["models"],
+                    list_groups,
+                    list_statuses,
+                    list_resolvable_only,
+                    list_limit,
+                )
+                _write_models_list(models_list, list_models)
             return _run_report(
                 source,
                 output,
@@ -606,6 +842,8 @@ def run_census(
                 force,
                 cached_report,
                 skipped=True,
+                list_request=list_request,
+                list_models=list_models,
             )
     if output.exists() and not force:
         raise ValueError(f"output exists and is not fresh; rerun with --force: {output}")
@@ -633,8 +871,19 @@ def run_census(
     except Exception as error:
         raise ValueError(f"could not census WRP {source}: {error}") from error
 
-    report = accumulator.report(statuses, resolver)
+    report = accumulator.report(manifest_statuses, resolver)
+    list_models = None
+    if models_list is not None:
+        list_models = _build_models_list(
+            report["models"],
+            list_groups,
+            list_statuses,
+            list_resolvable_only,
+            list_limit,
+        )
     _write_report(output, report)
+    if list_models is not None:
+        _write_models_list(models_list, list_models)
     cache[cache_key] = {
         **fingerprint(source),
         "request": request,
@@ -652,4 +901,6 @@ def run_census(
         False,
         force,
         report,
+        list_request=list_request,
+        list_models=list_models,
     )

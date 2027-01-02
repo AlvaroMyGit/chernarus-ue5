@@ -11,12 +11,15 @@
     "groups",
     "categories",
     "models",
+    "asset_path_collisions",
+    "invalid_asset_names",
+    "other_objects",
     "unresolved_folders",
     "cells",
     "models_per_object_top"
   ],
   "properties": {
-    "schema_version": { "type": "integer", "const": 1 },
+    "schema_version": { "type": "integer", "const": 2 },
     "summary": { "$ref": "#/$defs/summary" },
     "groups": { "$ref": "#/$defs/groups" },
     "categories": {
@@ -26,6 +29,19 @@
     "models": {
       "type": "array",
       "items": { "$ref": "#/$defs/modelRow" }
+    },
+    "asset_path_collisions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/assetPathCollision" }
+    },
+    "invalid_asset_names": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "other_objects": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/otherObjectRow" }
     },
     "unresolved_folders": {
       "type": "array",
@@ -128,6 +144,30 @@
         },
         "status": { "type": "string", "minLength": 1 },
         "resolvable": { "type": ["boolean", "null"] }
+      }
+    },
+    "assetPathCollision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_path", "models"],
+      "properties": {
+        "asset_path": { "type": "string", "minLength": 1 },
+        "models": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 2,
+          "uniqueItems": true
+        }
+      }
+    },
+    "otherObjectRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "category", "objects"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1 },
+        "category": { "type": "string", "minLength": 1 },
+        "objects": { "type": "integer", "minimum": 1 }
       }
     },
     "unresolvedRow": {
