@@ -109,16 +109,16 @@ def import_texture(mosaic, asset_path):
     if old is not None:
         unreal.EditorAssetLibrary.delete_loaded_asset(old)
     staging = tempfile.mkdtemp(prefix="ground_import_")
-    source = Path(staging) / "groundcolor.png"
-    shutil.copyfile(str(Path(mosaic)), str(source))
-    task = unreal.AssetImportTask()
-    task.set_editor_property("filename", str(source))
-    task.set_editor_property("destination_path", folder)
-    task.set_editor_property("destination_name", name)
-    task.set_editor_property("automated", True)
-    task.set_editor_property("replace_existing", True)
-    task.set_editor_property("save", False)
     try:
+        source = Path(staging) / "groundcolor.png"
+        shutil.copyfile(str(Path(mosaic)), str(source))
+        task = unreal.AssetImportTask()
+        task.set_editor_property("filename", str(source))
+        task.set_editor_property("destination_path", folder)
+        task.set_editor_property("destination_name", name)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("replace_existing", True)
+        task.set_editor_property("save", False)
         unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -137,7 +137,8 @@ def import_texture(mosaic, asset_path):
     if not texture.get_editor_property("virtual_texture_streaming"):
         raise RuntimeError("the engine did not keep the virtual texture flag on %s" % asset_path)
     texture.modify()
-    unreal.EditorAssetLibrary.save_loaded_asset(texture)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(texture):
+        raise RuntimeError("the texture %s could not be saved" % asset_path)
     log("imported %s (%d x %d, virtual texture %s)" % (
         asset_path, texture.blueprint_get_size_x(), texture.blueprint_get_size_y(),
         texture.get_editor_property("virtual_texture_streaming")))
@@ -197,7 +198,8 @@ def build_material(asset_path, texture, extent_m):
     mel.recompile_material(material)
     errors = mel.get_statistics(material)
     log("material statistics: %s" % (errors,))
-    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(material):
+        raise RuntimeError("the material %s could not be saved" % material_path)
     log("created material %s" % asset_path)
     return material
 
