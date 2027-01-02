@@ -306,3 +306,80 @@ through the same function so both paths agree, and test it with both values of
 Multi-layer blending for `Multi`, detail/macro maps, wind masks for foliage, vehicles'
 generated colours beyond the constant above, and the unverified channel layouts of
 `_nohq` and `_smdi` (Claude checks those in the editor).
+
+---
+
+# Round 3 (added by Claude after the A5 import plan ran on the Cherno tile)
+
+Round 2 left one gap. The import plan (slice A5) found **383 of the 1,937 mesh slots on
+the Cherno tile with no entry in `materials.json`**, because A4 only creates a material
+when the slot's rvmat resolved to a file. Those slots still name a real texture or a
+generated colour, so today they would show the default grey in Unreal. Measured:
+
+| Slot kind | Slots | rvmat not found | `default.rvmat` | empty rvmat part |
+|---|---|---|---|---|
+| Generated colour, no texture (`#(argb,8,8,3)color(r,g,b,a,co)`) | 177 | 171 | 4 | 2 |
+| Named texture (`P3D: aircondition_co.paa :: aircondition.rvmat`) | 206 | 165 | 23 | 18 |
+
+`default.rvmat` is the engine default and never a file in the archives.
+
+(The named ones are 206 in all, 68 distinct textures. After unpacking `structures_furniture`,
+`structures_proxy_parts` and `dz.pbo` 111 of the 206 resolve by file name; the other 95 use 20
+textures from archives not unpacked yet, vehicles and greenhouses. Claude unpacks the
+missing archives; your code only has to report what it cannot find.)
+
+Owned files are the same as round 1 and 2. Do not touch anything else, and do not edit
+`mapping.json`. You still cannot run commands; Claude runs the tests and the real run.
+
+## 1. A plain material for every slot without a usable rvmat
+
+- In the survey, a slot whose rvmat is missing, is `default.rvmat` (case-insensitive) or
+  is empty, **and** which names a texture or carries a generated colour, becomes a
+  `slot_only` record next to the rvmat records: the slot texture resolved like any slot
+  texture (nearest folder, missing and ambiguous reported, never fatal), or the constant,
+  plus `slot_names` (original strings without Blender's `.001`) and `models`. Slots
+  whose texture cannot be found stay out of `slot_only` and are counted in
+  `missing_slot_textures` as today.
+- In `materials.json` (stay at `schema_version` 2) each `slot_only` record gives one
+  entry. Key: `<texture game path>|-` or `const:r,g,b,a|-` (same number formatting as
+  today). `rvmat` is `null`, `shader` is `"none"`. Update the schema so `rvmat` may be
+  null and `shader` may be `none`.
+- Content of the entry: `base_color` is the converted slot texture (`..._bc.png`) or the
+  constant; `normal` is the flat constant `[0.5, 0.5, 1.0, 1.0]`; `orm` is `null`
+  (Unreal's master then uses its default roughness); `two_sided` false; `notes` says
+  `no rvmat: slot texture only`.
+- `alpha`: `opaque`, unless the converted PNG has an alpha channel with a minimum below
+  250, which is `cutout` (and `two_sided` true); a slot texture file name that contains
+  `glass` and has such an alpha is `blend`. Read the alpha with Pillow (already a
+  dependency) from the converted PNG; when the PNG does not exist yet (dry run), use
+  `opaque`. A constant colour with alpha below 1 is `blend`.
+- Slot textures of `slot_only` records are added to the set of textures that `convert`
+  converts, like round 2's slot textures. One texture used by many slots is converted
+  once.
+- The import plan (A5) matches slots by `slot_names` and `models`, so it needs no
+  change; these entries just make its 383 problems disappear.
+
+## 2. Counts
+
+`survey.json` counts and the `convert` summary get `slot_only` (records) and
+`slot_only_constants`. README gets a short section.
+
+## 3. Acceptance checks (synthetic, in `test_materials.py`)
+
+1. Each of the four slot kinds in the table becomes a `slot_only` record; a slot with a
+   found rvmat does not.
+2. `default.rvmat` in any letter case, and an empty rvmat part, count as "no rvmat".
+3. Key formats `<tex>|-` and `const:...|-`; two slots with the same texture share one
+   entry and merge their `slot_names` and `models`.
+4. Entry content: base colour png or constant, flat normal constant, `orm` null,
+   `rvmat` null, `shader` `none`, and it validates against the shipped schema.
+5. Alpha: opaque PNG gives `opaque`; a PNG with transparent pixels gives `cutout` and
+   `two_sided` true; the `glass` name rule gives `blend`; a missing PNG gives `opaque`.
+6. A slot texture that cannot be found is reported in `missing_slot_textures` and
+   produces no entry and no crash.
+7. Round 1 and 2 tests keep passing.
+
+## After this round (Claude)
+
+Unpack the remaining archives, rerun survey, convert and the A5 plan on the Cherno tile
+and report how many of the 383 slots are covered.
