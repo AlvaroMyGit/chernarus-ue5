@@ -336,23 +336,36 @@ def write_marker(out_dir: Path, files: Sequence[str] = ()) -> None:
     )
 
 
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+
+
 def safe_output_path(out_dir: Path, relative: str) -> Path:
-    """Resolve an output below out_dir while rejecting symlink escapes."""
+    """Return an output path below out_dir, rejecting symlinked folders and files.
+
+    `relative_parts` already refuses absolute paths, drives and `..`, so the path is below
+    out_dir by construction. What is left to refuse is a symlink or junction on the way in.
+    That is checked by looking at each folder between out_dir and the file, and never by
+    resolving paths: on Windows `Path.resolve()` of a folder or file that a parallel convert
+    job is creating, replacing or deleting at that moment can return a different spelling
+    and fail a containment check ("output path escapes the output directory") for a path
+    that is fine.
+    """
 
     parts = relative_parts(relative, "output path")
+    if any(":" in part for part in parts):
+        # `relative_parts` refuses a drive only at the start of a part; a colon later in a name
+        # is an NTFS alternate data stream ("a.png:stream") on Windows.
+        raise ValueError("output path contains a colon")
     if symlink_ancestor(out_dir) is not None:
         raise ValueError("output path has a symlinked parent")
-    out_root = lexical_absolute(out_dir).resolve()
-    path = out_dir.joinpath(*parts)
-    # Resolve the folder, not the file: on Windows resolving a file that another process is
-    # creating, replacing or deleting at that moment (a parallel convert job, or the converter
-    # writing it) can return a different spelling and fail the check for a path that is fine.
-    # A symlinked file is refused by the check below.
-    try:
-        path.parent.resolve().relative_to(out_root)
-    except ValueError as error:
-        raise ValueError("output path escapes the output directory") from error
-    if path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path):
+    current = Path(out_dir)
+    for part in parts[:-1]:
+        current = current / part
+        if _is_link(current):
+            raise ValueError("output path has a symlinked parent")
+    path = current / parts[-1]
+    if _is_link(path):
         raise ValueError("output path must not be a symlink")
     return path
 
