@@ -25,8 +25,9 @@ HEIGHT_MAX_M = HEIGHT_MIN_M + 65535 * HEIGHT_SCALE_M
 # Bump when the encoding above changes so stale cached exports are rejected.
 HEIGHT_ENCODING_ID = "ue-landscape-z200-mid32768-v1"
 
-# Vertex counts UE accepts per Landscape side (63x63-quad sections).
-LANDSCAPE_VALID_SIZES = (127, 253, 505, 1009, 2017, 4033, 8129)
+# Landscape sizes the importer supports, in vertices per side (N * 63 + 1).
+# ChernarusLandscapeLibrary.cpp mirrors this list; a test compares the two.
+LANDSCAPE_VALID_SIZES = (127, 253, 505, 1009, 2017, 4033)
 
 
 def dayz_to_ue5(
