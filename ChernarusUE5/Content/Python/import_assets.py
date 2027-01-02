@@ -256,6 +256,9 @@ def build_master(folder, name, blend_mode_name, two_sided, orm_default):
         raise RuntimeError("could not create %s" % path)
     material.set_editor_property("blend_mode", getattr(unreal.BlendMode, blend_mode_name))
     material.set_editor_property("two_sided", two_sided)
+    # The placed objects are hierarchical instanced meshes; without this flag the engine shows its default
+    # checker material on every one of them.
+    material.set_editor_property("used_with_instanced_static_meshes", True)
     if blend_mode_name == "BLEND_MASKED":
         material.set_editor_property("opacity_mask_clip_value", MASK_CLIP_VALUE)
 
@@ -327,6 +330,8 @@ def check_master(root, name, blend_mode_name, two_sided):
         problems.append("%s: wrong blend mode" % name)
     if parent.get_editor_property("two_sided") != two_sided:
         problems.append("%s: wrong two sided default" % name)
+    if not parent.get_editor_property("used_with_instanced_static_meshes"):
+        problems.append("%s: not usable with instanced static meshes (the engine would draw the default material)" % name)
     expected = ["MP_BASE_COLOR", "MP_NORMAL", "MP_AMBIENT_OCCLUSION", "MP_ROUGHNESS", "MP_METALLIC"]
     if blend_mode_name == "BLEND_MASKED":
         expected.append("MP_OPACITY_MASK")
