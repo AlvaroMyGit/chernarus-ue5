@@ -4,7 +4,7 @@ Operating rules live in [`COLLABORATION.md`](../COLLABORATION.md) (branches, PR
 tags, stacking, auto-fix). Architecture and conventions live in
 [`AGENTS.md`](../AGENTS.md). This file says **who builds what, in what order,
 and where the hand-offs are**. Update the status column in the PR that changes
-it. Last reviewed: 2027-01-02, `main` at `b1508c1`.
+it. Last reviewed: 2027-01-02, `main` at `b14268c`.
 
 ## Goal and milestones
 
@@ -59,6 +59,14 @@ Rules for the contracts:
 - Every command has `--dry-run`, `--tile` or `--bbox`, caching, and a pydantic
   or JSON-schema check, per `AGENTS.md`.
 
+## Naming in `docs/`
+
+- `docs/briefs/`: one file per slice, `<slice id>-<kebab-case-title>.md` (`A4-materials-textures.md`).
+- `docs/contracts/`: one file per contract, `snake_case.md` (`mesh_axes.md`).
+- `docs/spikes/`: one-off experiments. A write-up is `<topic>.md` (`p3d-route.md`); the code of
+  a spike sits in a folder named after the slice that ran it (`b2/`). Links to them exist in
+  briefs and contracts, so rename only together with those links.
+
 ## Slices
 
 Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
@@ -70,8 +78,8 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | mirrored objects, scale axis order, 480 m placement shards with an index. Described in `docs/briefs/A1-placements-hardening.md` | done (PR 12) |
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | the five loot economy XML files to validated JSON, and `verify-instances`, which checks loot positions against the placed objects. Brief: `docs/briefs/A2-cle-parsers.md` | done (PR 14, PR 15) |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`. Brief: `docs/briefs/A3-blender-convert.md`. Geometry only, textures and materials are A4 | done (PR 19). 700 of 703 Cherno models convert; the 3 failures are tents with an empty first LOD. Bounding centre subtracted (`docs/contracts/mesh_axes.md`) |
-| A4 | Materials and textures | `vibe/materials-textures-dbc11f` | `.paa` to PNG, `.rvmat` to `materials.json`, `_co`/`_nohq`/`_smdi` remapped to BaseColor, Normal and ORM (AGENTS.md section 5). Brief: `docs/briefs/A4-materials-textures.md`. Offline files only. Result on the Cherno tile: 1,031 materials (one per slot texture and rvmat), 2,636 of 2,669 textures convert, 982 materials with a real base colour (round 2 made the model's slot texture the colour source). Channel layouts of `_nohq`/`_smdi` still to check in the editor | done (PR 25) |
-| A5 | Unreal import plan | `vibe/import-plan-dbc11f` | `import_plan.json`: textures, material instances and per-mesh slot lists (by index) from the A3 and A4 outputs, validated, Unreal-free. Brief: `docs/briefs/A5-import-plan.md` | brief |
+| A4 | Materials and textures | `vibe/materials-textures-dbc11f` | `.paa` to PNG, `.rvmat` to `materials.json`, `_co`/`_nohq`/`_smdi` remapped to BaseColor, Normal and ORM (AGENTS.md section 5). Brief: `docs/briefs/A4-materials-textures.md`. Offline files only. Result on the Cherno tile: 1,031 materials (one per slot texture and rvmat), 2,636 of 2,669 textures convert, 982 materials with a real base colour (round 2 made the model's slot texture the colour source). Channel layouts of `_nohq`/`_smdi` still to check in the editor. Round 3 (PRs 29, 30) added plain slot-only materials (`<texture>|-` keys, `materials.json` v2): 1,094 materials, 2,715 of 2,717 textures convert. Round 4 (PRs 33, 34) decodes the generated `ca` colours of glass and lights, which took 56 slots off the unmatched list | done (PR 25, rounds 3 and 4: PRs 29, 30, 33, 34) |
+| A5 | Unreal import plan | `vibe/import-plan-dbc11f` | `import_plan.json`: textures, material instances and per-mesh slot lists (by index) from the A3 and A4 outputs, validated, Unreal-free. Brief: `docs/briefs/A5-import-plan.md`. Result on the Cherno tile with round 3: 1,336 textures, 1,094 materials, 700 meshes, 1,937 slots, of which 153 (7.9%) have no material (56 generated colours, fixed by round 4, and 97 slots whose texture is in an archive not unpacked yet) | done (PR 28) |
 
 ### Track B: Claude
 
@@ -84,7 +92,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | done (PR 21). All nine Cherno shards, 700 real meshes from A3 plus 3 placeholders; 214 of 214 sampled instances match. Asset paths: `docs/contracts/ue_asset_paths.md` |
 | B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | ready (A2 done) |
 | B4b | Full-map terrain | `claude/full-map-terrain` | whole island as one Landscape: 2080 x 2080 vertices at the native 7.5 m (33 components, no resampling; the last 32 vertices on the north and east edges lie outside the map), height encoding v2 (Z scale 250, -640 to +640 m, because the map reaches +550 m), 81 always-loaded World Partition streaming proxies, height-tinted material. `extract.py landscape --full-map`, `Content/Python/build_full_terrain.py`, `UChernarusLandscapeLibrary::PartitionLandscape`. Checked in the editor: all 4,326,400 vertices read back exactly, 45 collision samples within 0.23 cm, level reopens with all 81 proxies | done (PR 24) |
-| B8 | Asset import | `claude/import-assets` | `Content/Python/import_assets.py` executes `import_plan.json` (A5): three master materials built in code, textures, material instances, FBX import, slots assigned by index, read-back check. Meshes at the paths in `docs/contracts/ue_asset_paths.md` | todo (after A5) |
+| B8 | Asset import | `claude/import-assets` | `Content/Python/import_assets.py` executes `import_plan.json` (A5): three master materials built in code, textures, material instances, FBX import, slots assigned by index, read-back check. Meshes at the paths in `docs/contracts/ue_asset_paths.md`. Step 1 master materials, step 2 textures and material instances (full plan: 1,336 textures and 1,094 instances in about 5 minutes), step 3 meshes and slot assignment. Run headless with `UnrealEditor-Cmd` (the script's docstring lists the options) | done (PRs 27, 32, 35) |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
 
@@ -175,7 +183,7 @@ install or update.
 | `dayz-wrp-reader` clone | ready, in `external/dayz-wrp-reader` beside the repo folder (pass `--reader-path`) |
 | DayZ Server files | `raw_data/cle/chernarusplus/` holds the five files the A2 parser reads: `db/types.xml`, `cfglimitsdefinition.xml`, `cfglimitsdefinitionuser.xml`, `mapgroupproto.xml`, `mapgrouppos.xml`. All are identical to the server install. It also holds files the parser does not read (`cfgeconomycore.xml`, `cfgspawnabletypes.xml`, and a flat copy of `types.xml`) |
 | DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert, and BankRev (`Bin\PboUtils`, the unpacker the route uses). No P: drive mounted yet. Object Builder cannot open the game's binarized (ODOL) models; the Blender add-on route from B3 can (`docs/spikes/p3d-route.md`) |
-| Python pipeline and tests | ready (`uv`); 317 tests pass, 3 skipped |
+| Python pipeline and tests | ready (`uv`); 426 tests pass, 3 skipped |
 | `vibe` and `agy` CLIs | ready, signed in (each answered a one-word prompt). `vibe` is on the PATH. `agy` is on the system PATH but not in every shell (a tool shell started earlier misses it); call `%LOCALAPPDATA%\agy\bin\agy.exe` by full path. Neither can run `git commit` or `git push` in a headless run: allow rules with wildcards in their own settings did not match (tried 2027-01-02, reverted). Run them interactively and approve each git command, or let Claude commit under their name |
 | `gh` | logged in |
 | Server target build | confirmed not possible: UnrealBuildTool reports "Server targets are not currently supported from this engine distribution". The repo has no Server target file either. Use a PIE dedicated server |
