@@ -316,12 +316,12 @@ the Cherno tile with no entry in `materials.json`**, because A4 only creates a m
 when the slot's rvmat resolved to a file. Those slots still name a real texture or a
 generated colour, so today they would show the default grey in Unreal. Measured:
 
-| Slot kind | Slots | Example |
-|---|---|---|
-| Generated colour, no texture (`#(argb,8,8,3)color(r,g,b,a,co)`), rvmat not found | 177 | |
-| Named texture, rvmat not found | 186 | `P3D: aircondition_co.paa :: aircondition.rvmat` |
-| Named texture, `default.rvmat` (the engine default, never a file in the archives) | 30 | `P3D: gradient_ca.paa :: default.rvmat` |
-| Named texture, empty rvmat part | 20 | `P3D: broken_windows_ca.paa :: ` |
+| Slot kind | Slots | rvmat not found | `default.rvmat` | empty rvmat part |
+|---|---|---|---|---|
+| Generated colour, no texture (`#(argb,8,8,3)color(r,g,b,a,co)`) | 177 | 171 | 4 | 2 |
+| Named texture (`P3D: aircondition_co.paa :: aircondition.rvmat`) | 206 | 165 | 23 | 18 |
+
+`default.rvmat` is the engine default and never a file in the archives.
 
 (The named ones are 206 in all, 68 distinct textures. After unpacking `structures_furniture`,
 `structures_proxy_parts` and `dz.pbo` 111 of the 206 resolve by file name; the other 95 use 20
