@@ -399,7 +399,7 @@ def test_acceptance_6_determinism_schema_and_missing_files(tmp_path):
         tmp_path / "missing" / "out" / "import_plan.json",
         max_problem_ratio=0.0,
     )
-    assert report["exit_code"] == 3
+    assert report["exit_code"] == 1
 
 
 def test_acceptance_7_cli_script_from_own_folder_and_dry_run(tmp_path):

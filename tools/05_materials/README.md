@@ -218,6 +218,6 @@ python import_plan.py \
 `--dry-run` validates without writing. The versioned JSON contains sorted
 `textures`, `materials`, and `meshes` lists plus `summary.problems`. Missing
 PNGs/FBX files, unmatched or ambiguous slots, and asset-path collisions are
-reported without absolute paths; an excessive problem ratio exits with code 3.
+reported without absolute paths; an excessive problem ratio exits with code 1 (as in the A3 and A4 commands).
 Mesh asset paths use the function in `assemble_world.py`, and the output is
 validated by `tools/schemas/import_plan.schema.json` before atomic writing.
