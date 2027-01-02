@@ -8,7 +8,11 @@ Owner: Claude.
 
 Imported static meshes must satisfy, for every vertex,
 
-    v_ue (cm) = 100 * M * v_dayz (m),    M = [[0,0,1],[1,0,0],[0,1,0]]
+    v_ue (cm) = 100 * M * (v_dayz - c) (m),    M = [[0,0,1],[1,0,0],[0,1,0]]
+
+where `c` is the model's **bounding centre** from the `.p3d` header (see "Model
+origin" below; it is `(0, 0, 0)` for many models, but not for trees, fences and
+others).
 
 that is `UE X = DayZ Z (north)`, `UE Y = DayZ X (east)`, `UE Z = DayZ Y (up)`.
 This is the same `M` used for positions and for the orientation remap
@@ -44,6 +48,44 @@ for obj in meshes:
 Units: 1 Blender unit is 1 m; export with `global_scale = 1.0`. UE reports 100
 cm per metre with no extra scale.
 
+## Model origin: the bounding centre (measured 2027-01-02)
+
+A binarized `.p3d` (ODOL) stores its vertices **minus the bounding centre** `c`
+of the model (`ModelInfo.bounding_center`, non-zero when the model was
+binarized with autocenter). The DayZ Object Builder add-on adds `c` back onto
+every vertex when it imports, so the mesh it gives you is in the model's
+original frame. **A placement position refers to the centred frame**, the one
+the file stores. A converter must therefore undo the add-on's shift:
+
+    v_local = v_imported - c          (c in the DayZ frame: x east, y up, z north)
+
+and then apply the axis rule above. Without this, trees hover about 9 to 11 m
+above the ground and some fences and barriers sit 2.5 to 3.5 m to the side.
+
+Evidence, Cherno tile. The 80 most-used models (15,861 of 23,126 objects) were
+imported, and the lowest point of every placed instance was compared with the
+terrain height under it (Landscape from the B2 import):
+
+| Reading of the position | Models with abs(c_y) > 1 m whose median lowest point is within 1.5 m of the ground | Objects in those models |
+|---|---|---|
+| origin frame (add-on output as it is) | 9 of 32 | 1,420 of 6,040 |
+| **centred frame (subtract `c`)** | **27 of 32** | **4,728 of 6,040** |
+
+The five models that miss the 1.5 m test are trees whose roots extend 2.1 to
+2.7 m below their origin, so their lowest point is that far under the ground by
+design (`t_piceaabies_3f`: mesh from -2.37 m to +26.71 m, `c_y` 12.24 m, median
+lowest point 226 cm below the terrain, and 2.37 m x scale 0.9 is 213 cm). With
+the origin-frame reading, the same spruce hangs 8.8 m in the air. For models with
+`abs(c_y) <= 1 m`, 43 of 48 pass either way, as expected.
+
+Why the earlier checks missed it: `city_firestation.p3d` has `c = (0, 0, 0)`, so
+the B2 landmark check (which used the add-on's output on both sides) cannot tell
+the two readings apart. `shed_m1.p3d` has `c = (-0.194, 1.174, -0.348)`, which
+moves its bounds by up to 1.2 m.
+
+Policy: the manifest records `bounding_center_dayz` per model, and bounds are
+reported after the shift. `proxy` children are unaffected (they are skipped).
+
 ## Orientation matrix convention (consumers must follow this)
 
 `orientation_dayz` and `orientation_ue5` are flat, row-major 3x3 matrices whose
@@ -74,7 +116,11 @@ geometry, and they move the bounds if exported (+185 cm on one axis here).
 Conversion must skip objects whose name starts with `proxy` and record them
 separately if they are wanted later (slice A3 policy).
 
-## Verification result (shed_m1, LOD 1)
+## Verification result (shed_m1, LOD 1), before the bounding-centre rule
+
+The table shows the add-on's output as it is (origin frame), which verified the
+axis chain only. With the centre subtracted, `shed_m1` has X -140..170, Y -192..191,
+Z -199..238 cm (`c = (-0.194, 1.174, -0.348)`).
 
 | Axis | Expected from rule (cm) | Measured in UE (cm) |
 |---|---|---|
@@ -108,5 +154,6 @@ confirms the UE-side implementation, the mesh rule and the position agree with i
 - Visual check in a rendered viewport (all checks so far are numeric and headless).
 - Mirrored placements with negative scale. The tools support them, but none of
   the 2,971,218 objects on the full map is mirrored (slice A1).
+- Horizontal effect of the bounding centre on a building (the evidence above is vertical; the offset is one 3D vector, so the same `c` applies to x and z).
 - Non-first LODs, collision and geometry LODs, proxies, `model.cfg` bones.
 - Materials and textures in UE (PNG and rvmat conversion verified separately).
