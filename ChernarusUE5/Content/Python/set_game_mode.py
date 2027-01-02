@@ -25,13 +25,15 @@ def main(argv):
     if mode_class is None:
         unreal.log_error(f"game mode class not found: {GAME_MODE} (is the module built?)")
         return False
-    if not unreal.EditorLevelLibrary.load_level(level):
+    levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+    if not levels.load_level(level):
         unreal.log_error(f"could not load level {level}")
         return False
-    world = unreal.EditorLevelLibrary.get_editor_world()
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     settings = world.get_world_settings()
+    settings.modify()
     settings.set_editor_property("default_game_mode", mode_class)
-    if not unreal.EditorLoadingAndSavingUtils.save_current_level():
+    if not levels.save_current_level():
         unreal.log_error("could not save the level")
         return False
     unreal.log(f"game mode of {level} is now {mode_class.get_name()}")
