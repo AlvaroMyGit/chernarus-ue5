@@ -43,7 +43,8 @@ class ObjectStream:
 
 def run_synthetic(tmp_path, monkeypatch, models, records, **kwargs):
     source = tmp_path / "synthetic.wrp"
-    source.write_bytes(b"synthetic reader fixture")
+    if not source.exists():  # a second call must not change the file the cache is keyed on
+        source.write_bytes(b"synthetic reader fixture")
     output = tmp_path / "census.json"
 
     class FakeWrp:
@@ -294,3 +295,94 @@ def test_report_schema_accepts_census_and_rejects_broken_report(tmp_path, monkey
     broken["summary"]["object_count"] = -1
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(broken, schema)
+
+
+def _simple_run(tmp_path, monkeypatch, **kwargs):
+    return run_synthetic(
+        tmp_path,
+        monkeypatch,
+        [PLANT],
+        [make_record(1, 0, 10, 10)],
+        **kwargs,
+    )
+
+
+def _write_manifest(path, status):
+    path.write_text(
+        json.dumps({"schema_version": 1, "models": [{"model": PLANT, "status": status}]}),
+        encoding="utf-8",
+    )
+
+
+def test_second_run_is_a_cache_hit_and_leaves_the_report_alone(tmp_path, monkeypatch):
+    first, output = _simple_run(tmp_path, monkeypatch)
+    before = output.read_bytes()
+    second, _ = _simple_run(tmp_path, monkeypatch)
+    assert first["skipped"] is False and second["skipped"] is True
+    assert output.read_bytes() == before
+
+
+def test_changed_manifest_or_unpacked_archives_are_not_served_from_the_cache(
+    tmp_path, monkeypatch
+):
+    manifest = tmp_path / "models_manifest.json"
+    _write_manifest(manifest, "ok")
+    unpacked = tmp_path / "unpacked"
+    unpacked.mkdir()
+    _, output = _simple_run(tmp_path, monkeypatch, models_manifest=manifest, unpacked_root=unpacked)
+    assert read_report(output)["models"][0]["status"] == "ok"
+
+    _write_manifest(manifest, "failed")
+    with pytest.raises(ValueError, match="not fresh"):
+        _simple_run(tmp_path, monkeypatch, models_manifest=manifest, unpacked_root=unpacked)
+    _simple_run(
+        tmp_path, monkeypatch, models_manifest=manifest, unpacked_root=unpacked, force=True
+    )
+    assert read_report(output)["models"][0]["status"] == "failed"
+
+    # Unpacking one more archive adds a header: the cached report must not be reused.
+    (unpacked / "later.txt").write_text("prefix=DZ" + BS + "Later" + BS + "\n", encoding="utf-8")
+    (unpacked / "later").mkdir()
+    with pytest.raises(ValueError, match="not fresh"):
+        _simple_run(tmp_path, monkeypatch, models_manifest=manifest, unpacked_root=unpacked)
+
+
+def test_changed_bbox_is_not_served_from_the_cache(tmp_path, monkeypatch):
+    _simple_run(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="not fresh"):
+        _simple_run(tmp_path, monkeypatch, bbox=[0, 0, 100, 100])
+
+
+@pytest.mark.parametrize("content", ["{}", '{"schema_version": 2}', "not json at all"])
+def test_unrecognized_output_is_never_overwritten(tmp_path, monkeypatch, content):
+    output = tmp_path / "census.json"
+    output.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match="unrecognized census output"):
+        _simple_run(tmp_path, monkeypatch, force=True)
+    assert output.read_text(encoding="utf-8") == content
+
+
+def test_symlinked_output_is_refused(tmp_path, monkeypatch):
+    target = tmp_path / "elsewhere.json"
+    target.write_text("keep me", encoding="utf-8")
+    try:
+        (tmp_path / "census.json").symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available here")
+    with pytest.raises(ValueError, match="regular file"):
+        _simple_run(tmp_path, monkeypatch, force=True)
+    assert target.read_text(encoding="utf-8") == "keep me"
+
+
+def test_model_row_rejects_a_group_the_schema_does_not_allow():
+    row = {
+        "model": "dz/x.p3d",
+        "objects": 1,
+        "category": "dz",
+        "group": "vegetation",
+        "status": "absent",
+        "resolvable": None,
+    }
+    census.ModelRow.model_validate(row)
+    with pytest.raises(ValueError, match="unknown model group"):
+        census.ModelRow.model_validate({**row, "group": "trees"})
