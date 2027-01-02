@@ -16,6 +16,7 @@ public class ChernarusUE5 : ModuleRules
             "CoreUObject",
             "Engine",
             "InputCore",
+            "Landscape",
             "EnhancedInput",
             "GameplayAbilities",
             "GameplayTags",
