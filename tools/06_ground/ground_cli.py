@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ground import DEFAULT_MAX_SEAM_RATIO, REAL_TILE_MARGIN, REAL_TILE_SIZE, run_mosaic
+from ground import DEFAULT_MAX_SEAM_RATIO, REAL_TILE_MARGIN, REAL_TILE_SIZE, run_mosaic, run_resample
 from ground_cells import run_cells
 from ground_layers import run_layers
 
@@ -42,6 +42,10 @@ def _cells_command(args: argparse.Namespace) -> dict:
         dry_run=args.dry_run,
         force=args.force,
     )
+
+
+def _resample_command(args: argparse.Namespace) -> dict:
+    return run_resample(args.input, args.output, args.size, force=args.force)
 
 
 def _mosaic_command(args: argparse.Namespace) -> dict:
@@ -130,6 +134,15 @@ def build_parser() -> argparse.ArgumentParser:
     mosaic.add_argument("--grid-size", type=int, default=32)
     mosaic.add_argument("--metres-per-tile", type=int, default=480)
     mosaic.set_defaults(func=_mosaic_command)
+
+    resample = subparsers.add_parser(
+        "resample", help="resize a square mosaic to a power-of-two side for Unreal"
+    )
+    resample.add_argument("--input", type=Path, required=True)
+    resample.add_argument("--output", type=Path, required=True)
+    resample.add_argument("--size", type=int, default=8192)
+    resample.add_argument("--force", action="store_true")
+    resample.set_defaults(func=_resample_command)
     return parser
 
 

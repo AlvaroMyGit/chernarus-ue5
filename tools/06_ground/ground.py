@@ -1015,6 +1015,47 @@ def _box_resize_rgba_channels(image: Image.Image, size: int) -> Image.Image:
             channel.close()
 
 
+def run_resample(source: Path, destination: Path, size: int, *, force: bool = False) -> dict[str, Any]:
+    """Resize a square mosaic to a power-of-two side (Lanczos), for Unreal.
+
+    The full mosaic is 15,360 px (1 px per metre) and its halves 7,680 and 3,840 are not powers of two; the
+    engine only accepts virtual textures and full mip chains at power-of-two sizes.
+    """
+
+    source = Path(source)
+    destination = Path(destination)
+    if isinstance(size, bool) or not isinstance(size, int) or size < 2 or size & (size - 1):
+        raise ValueError("size must be a power of two")
+    if source.resolve() == destination.resolve():
+        raise ValueError("the output must not be the input file")
+    if destination.exists() and not force:
+        raise ValueError(f"{destination} exists; use --force to replace it")
+    if not source.is_file():
+        raise ValueError(f"not a file: {source}")
+    old_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = None
+    try:
+        with Image.open(source) as image:
+            if image.format != "PNG" or image.width != image.height:
+                raise ValueError("the input must be a square PNG")
+            original = image.width
+            resized = image.resize((size, size), Image.Resampling.LANCZOS)
+    finally:
+        Image.MAX_IMAGE_PIXELS = old_limit
+    try:
+        _atomic_save_image(resized, destination.parent, destination.name)
+    finally:
+        resized.close()
+    return {
+        "exit_code": 0,
+        "command": "resample",
+        "input": str(source),
+        "input_size": original,
+        "output": str(destination),
+        "output_size": size,
+    }
+
+
 def _report(
     *,
     exit_code: int,

@@ -410,3 +410,26 @@ def test_a_margin_that_eats_the_tile_is_refused(tmp_path, monkeypatch):
         assert "margin" in str(error)
     else:
         raise AssertionError("a margin of half the tile or more must be refused")
+
+
+def test_resample_makes_a_power_of_two_and_refuses_other_sizes(tmp_path):
+    source = tmp_path / "in.png"
+    Image.new("RGB", (48, 48), (10, 200, 30)).save(source)
+    report = ground.run_resample(source, tmp_path / "out.png", 32)
+    assert report["input_size"] == 48 and report["output_size"] == 32
+    with Image.open(tmp_path / "out.png") as result:
+        assert result.size == (32, 32)
+        assert result.getpixel((5, 5)) == (10, 200, 30)
+    for bad in (48, 1, 0):
+        try:
+            ground.run_resample(source, tmp_path / "bad.png", bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"size {bad} must be refused")
+    try:
+        ground.run_resample(source, tmp_path / "out.png", 32)
+    except ValueError as error:
+        assert "--force" in str(error)
+    else:
+        raise AssertionError("an existing output needs --force")
