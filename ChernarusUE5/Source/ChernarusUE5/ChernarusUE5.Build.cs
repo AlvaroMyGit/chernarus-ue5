@@ -6,6 +6,10 @@ public class ChernarusUE5 : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+        // Feature folders (World/, Inventory/, ...) sit next to Public/ and Private/,
+        // so include their headers as "World/Foo.h".
+        PublicIncludePaths.Add(ModuleDirectory);
+
         PublicDependencyModuleNames.AddRange(new string[]
         {
             "Core",
