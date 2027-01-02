@@ -27,7 +27,7 @@ What you do not get yet: textures on the terrain, roads, water, and the objects 
   - [02_blender_convert](tools/02_blender_convert/README.md) — `.p3d` to FBX
   - `03_coord_transform` — the only place for axes, scales and height encodings
   - [04_cle_parser](tools/04_cle_parser/README.md) — loot economy files
-  - [05_materials](tools/05_materials/README.md) — `.paa` and `.rvmat` to PNG and `materials.json`, then the Unreal import plan
+  - [05_materials](tools/05_materials/README.md) — `.paa` and `.rvmat` to PNG and `materials.json` (the Unreal import plan is in PR 28, not merged yet)
 - `ChernarusUE5/` — UE5 C++ project; editor scripts in `Content/Python/`
 - `docs/` — work plan, briefs, contracts (`mesh_axes.md`, `ue_asset_paths.md`) and test results
 - `raw_data/` — your own game files (ignored by Git)
@@ -52,7 +52,7 @@ The editor scripts in `ChernarusUE5/Content/Python/` each start with a usage not
 - `build_full_terrain.py` — the whole island as a World Partition level (`/Game/Maps/Chernarus_Full`)
 - `import_landscape.py` — a sandbox-tile Landscape with an exact read-back check
 - `assemble_world.py` — placement shards as instanced meshes
-- `import_assets.py` — the three master materials; then textures and material instances from an import plan (`--plan`, `--png-root`, `--limit`)
+- `import_assets.py` — the three master materials. Importing textures and material instances from an import plan (`--plan`, `--png-root`, `--limit`, `--dry-run`) is in PR 32 and not merged yet.
 
 ## Working on this project
 
