@@ -23,7 +23,14 @@ textures they use (sandbox first). `--dry-run` checks the plan, the PNG files an
 reports what would be imported, created or replaced, and writes nothing. A read-back of 25 textures and 25 instances ends the
 run with `RESULT PASS` or `RESULT FAIL`.
 
-Step 3 (later) imports the FBX meshes and assigns their material slots by index.
+Step 3 imports the FBX meshes of the plan (`--fbx-root DIR`, next to `--plan`): each mesh at its
+planned asset path, without the materials and textures of the FBX, and then assigns the
+material instance of every slot **by index** (the slot names of the FBX lose their texture part,
+only the order of the manifest identifies a slot). A `null` or unmatched slot keeps the default
+material. With `--fbx-root`, `--limit N` takes the first N meshes and only the materials and
+textures they use. A mesh whose slot count differs from the plan is reported and left
+unassigned. `--replace` re-imports a mesh in place. The read-back checks 25 meshes: slot count,
+the material of every slot, and a non-empty bounding box.
 
 The master materials (nothing in them comes from the game)
 ----------------------------------------------------------
@@ -85,6 +92,7 @@ ROLE_PARAMETERS = {
 COMPRESSION = {"default": "TC_DEFAULT", "normalmap": "TC_NORMALMAP", "masks": "TC_MASKS"}
 PLAN_SCHEMA_VERSION = 1
 IMPORT_BATCH = 100
+MESH_BATCH = 25
 CHECK_SAMPLES = 25
 
 
@@ -94,7 +102,7 @@ def log(message):
 
 def parse_args(argv):
     options = {"master_root": DEFAULT_MASTER_ROOT, "masters": None, "replace": False,
-               "plan": None, "png_root": None, "limit": None, "dry_run": False}
+               "plan": None, "png_root": None, "limit": None, "dry_run": False, "fbx_root": None}
     args = list(argv)
 
     def value(name):
@@ -118,6 +126,8 @@ def parse_args(argv):
             options["plan"] = value(arg)
         elif arg == "--png-root":
             options["png_root"] = value(arg)
+        elif arg == "--fbx-root":
+            options["fbx_root"] = value(arg)
         elif arg == "--limit":
             text = value(arg)
             try:
@@ -128,7 +138,7 @@ def parse_args(argv):
                 raise SystemExit("--limit must be at least 1")
         else:
             raise SystemExit("unknown argument %s\nusage: import_assets.py [--masters|--no-masters] "
-                             "[--master-root PATH] [--plan FILE --png-root DIR [--limit N] [--dry-run]] [--replace]" % arg)
+                             "[--master-root PATH] [--plan FILE --png-root DIR [--fbx-root DIR] [--limit N] [--dry-run]] [--replace]" % arg)
     root = options["master_root"]
     if not root.startswith("/Game/") or root.endswith("/") or " " in root:
         raise SystemExit("--master-root must be a /Game/... folder without spaces or a trailing slash")
@@ -136,6 +146,8 @@ def parse_args(argv):
         raise SystemExit("--plan and --png-root go together")
     if options["limit"] is not None and options["plan"] is None:
         raise SystemExit("--limit only applies with --plan")
+    if options["fbx_root"] is not None and options["plan"] is None:
+        raise SystemExit("--fbx-root only applies with --plan")
     if options["dry_run"] and options["plan"] is None:
         raise SystemExit("--dry-run only applies with --plan")
     if options["dry_run"] and options["masters"]:
@@ -366,15 +378,25 @@ def load_plan(path):
     return plan
 
 
-def select_plan(plan, limit):
-    """The first `limit` materials and only the textures they use (all of them when no limit)."""
+def select_plan(plan, limit, with_meshes=False):
+    """What to run: (textures, materials, meshes).
+
+    Without a limit everything in the plan. With a limit and no meshes, the first `limit`
+    materials and the textures they use (step 2). With meshes, the first `limit` meshes and
+    only the materials and textures they use, so a slice is coherent (step 3)."""
+    meshes = plan["meshes"] if with_meshes else []
     materials = plan["materials"]
     textures = plan["textures"]
     if limit is not None:
-        materials = materials[:limit]
+        if with_meshes:
+            meshes = meshes[:limit]
+            keys = {key for mesh in meshes for key in mesh["slots"] if key is not None}
+            materials = [m for m in materials if m["key"] in keys]
+        else:
+            materials = materials[:limit]
         used = {m[role]["texture"] for m in materials for role in ROLE_PARAMETERS if "texture" in (m.get(role) or {})}
         textures = [t for t in textures if t["asset_path"] in used]
-    return textures, materials
+    return textures, materials, meshes
 
 
 def split_asset_path(asset_path):
@@ -504,6 +526,114 @@ def create_instances(materials, master_root, replace):
     return created, skipped, problems
 
 
+def mesh_import_options():
+    """FBX import settings: a static mesh only, no materials or textures from the file."""
+    ui = unreal.FbxImportUI()
+    ui.set_editor_property("import_mesh", True)
+    ui.set_editor_property("import_as_skeletal", False)
+    ui.set_editor_property("import_materials", False)
+    ui.set_editor_property("import_textures", False)
+    data = ui.get_editor_property("static_mesh_import_data")
+    data.set_editor_property("combine_meshes", True)
+    data.set_editor_property("generate_lightmap_u_vs", False)
+    return ui
+
+
+def material_paths_of(plan):
+    """Plan material key -> material instance asset path (of the whole plan, not the slice)."""
+    return {m["key"]: m["asset_path"] for m in plan["materials"]}
+
+
+def assign_slots(mesh, slots, material_paths, problems, asset_path):
+    """Put the material instance of every slot on the mesh, by index. Returns how many."""
+    count = len(mesh.get_editor_property("static_materials"))
+    if count != len(slots):
+        problems.append("%s: the mesh has %d material slots, the plan %d; nothing assigned"
+                        % (asset_path, count, len(slots)))
+        return 0
+    assigned = 0
+    for index, key in enumerate(slots):
+        if key is None:
+            continue  # no material in the game data: the default material stays
+        path = material_paths.get(key)
+        material = unreal.load_asset(path) if path else None
+        if material is None:
+            problems.append("%s slot %d: material %s is not imported" % (asset_path, index, path or key))
+            continue
+        mesh.set_material(index, material)
+        assigned += 1
+    return assigned
+
+
+def import_meshes(meshes, fbx_root, material_paths, replace):
+    """Import every FBX at its planned asset path and assign its slots. Returns
+    (imported, skipped, assigned slots, problems)."""
+    library = unreal.EditorAssetLibrary
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    todo, skipped, problems = [], 0, []
+    for entry in meshes:
+        source = Path(fbx_root) / entry["fbx"]
+        if not source.is_file():
+            problems.append("missing FBX %s" % entry["fbx"])
+            continue
+        if library.does_asset_exist(entry["asset_path"]) and not replace:
+            skipped += 1
+            continue
+        todo.append((entry, source))
+    imported = assigned = 0
+    for start in range(0, len(todo), MESH_BATCH):
+        batch = todo[start:start + MESH_BATCH]
+        tasks = []
+        for entry, source in batch:
+            folder, name = split_asset_path(entry["asset_path"])
+            task = unreal.AssetImportTask()
+            task.set_editor_property("filename", str(source))
+            task.set_editor_property("destination_path", folder)
+            task.set_editor_property("destination_name", name)
+            task.set_editor_property("automated", True)
+            task.set_editor_property("save", False)
+            task.set_editor_property("replace_existing", True)
+            task.set_editor_property("options", mesh_import_options())
+            tasks.append(task)
+        tools.import_asset_tasks(tasks)
+        for entry, _ in batch:
+            mesh = unreal.load_asset(entry["asset_path"])
+            if mesh is None:
+                problems.append("import failed for %s" % entry["asset_path"])
+                continue
+            assigned += assign_slots(mesh, entry["slots"], material_paths, problems, entry["asset_path"])
+            library.save_asset(entry["asset_path"])
+            imported += 1
+        log("meshes %d of %d" % (min(start + MESH_BATCH, len(todo)), len(todo)))
+    return imported, skipped, assigned, problems
+
+
+def check_meshes(meshes, material_paths):
+    """Read a fixed-seed sample of meshes back: slot count, every slot's material, bounds."""
+    rng = random.Random(20270102)
+    problems = []
+    for entry in rng.sample(meshes, min(CHECK_SAMPLES, len(meshes))):
+        path = entry["asset_path"]
+        mesh = unreal.load_asset(path)
+        if mesh is None:
+            problems.append("mesh %s is missing" % path)
+            continue
+        if len(mesh.get_editor_property("static_materials")) != len(entry["slots"]):
+            problems.append("%s: wrong number of material slots" % path)
+            continue
+        for index, key in enumerate(entry["slots"]):
+            if key is None:
+                continue
+            want = material_paths.get(key)
+            got = mesh.get_material(index)
+            if got is None or got.get_path_name().split(".")[0] != want:
+                problems.append("%s slot %d: material does not read back" % (path, index))
+        extent = mesh.get_bounds().box_extent
+        if not (extent.x > 0 or extent.y > 0 or extent.z > 0):
+            problems.append("%s: empty bounding box" % path)
+    return problems
+
+
 def check_imports(textures, materials, master_root):
     """Read a fixed-seed sample back and compare it with the plan."""
     rng = random.Random(20270102)
@@ -553,7 +683,7 @@ def check_imports(textures, materials, master_root):
     return problems
 
 
-def dry_run_report(textures, materials, png_root, master_root, replace):
+def dry_run_report(textures, materials, png_root, master_root, replace, meshes=(), fbx_root=None, material_paths=None):
     """Check the plan against the project and say what a real run would do. Writes nothing."""
     library = unreal.EditorAssetLibrary
     problems = []
@@ -570,7 +700,20 @@ def dry_run_report(textures, materials, png_root, master_root, replace):
             problems.append("master %s/%s does not exist; run with --masters first" % (master_root, name))
     for plan_material in materials:
         counts["old_instances" if library.does_asset_exist(plan_material["asset_path"]) else "new_instances"] += 1
+    new_meshes = old_meshes = 0
+    for entry in meshes:
+        if not (Path(fbx_root) / entry["fbx"]).is_file():
+            problems.append("missing FBX %s" % entry["fbx"])
+        elif library.does_asset_exist(entry["asset_path"]):
+            old_meshes += 1
+        else:
+            new_meshes += 1
+        for key in entry["slots"]:
+            if key is not None and key not in (material_paths or {}):
+                problems.append("%s: slot material %s is not in the plan" % (entry["asset_path"], key))
     what = "would be replaced in place" if replace else "would be skipped"
+    if meshes:
+        log("dry run: %d meshes to import, %d already there (%s)" % (new_meshes, old_meshes, what))
     log("dry run: %d textures to import, %d already there (%s)"
         % (counts["new_textures"], counts["old_textures"], what))
     log("dry run: %d material instances to create, %d already there (%s)"
@@ -590,12 +733,15 @@ def main(argv):
             passed = passed and not problems
     if options["plan"]:
         plan = load_plan(options["plan"])
-        textures, materials = select_plan(plan, options["limit"])
-        log("plan: %d textures, %d materials (of %d and %d)"
-            % (len(textures), len(materials), len(plan["textures"]), len(plan["materials"])))
+        with_meshes = options["fbx_root"] is not None
+        textures, materials, meshes = select_plan(plan, options["limit"], with_meshes)
+        paths = material_paths_of(plan)
+        log("plan: %d textures, %d materials, %d meshes (of %d, %d and %d)"
+            % (len(textures), len(materials), len(meshes), len(plan["textures"]), len(plan["materials"]),
+               len(plan["meshes"]) if with_meshes else 0))
         if options["dry_run"]:
             problems = dry_run_report(textures, materials, options["png_root"], options["master_root"],
-                                      options["replace"])
+                                      options["replace"], meshes, options["fbx_root"], paths)
             for problem in problems:
                 log("PROBLEM " + problem)
             log("RESULT PASS" if not problems and passed else "RESULT FAIL")
@@ -607,6 +753,11 @@ def main(argv):
         created, skipped_m, more = create_instances(materials, options["master_root"], options["replace"])
         log("material instances: %d created or updated, %d already there" % (created, skipped_m))
         problems += more + check_imports(textures, materials, options["master_root"])
+        if with_meshes:
+            done, skipped_s, assigned, mesh_problems = import_meshes(meshes, options["fbx_root"], paths,
+                                                                     options["replace"])
+            log("meshes: %d imported, %d already there, %d slots assigned" % (done, skipped_s, assigned))
+            problems += mesh_problems + check_meshes(meshes, paths)
         for problem in problems:
             log("PROBLEM " + problem)
         passed = passed and not problems
