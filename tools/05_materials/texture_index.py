@@ -33,9 +33,9 @@ from material_common import (
     write_marker,
 )
 from resolve import ResolvedModel
-from rvmat_parse import Stage, parse_rvmat
+from rvmat_parse import Stage, _procedural_colour, parse_rvmat
 
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"
 
 
 class ContractModel(BaseModel):
@@ -80,14 +80,38 @@ class SurveyStage(ContractModel):
         return canonical_path(value, suffix=".paa")
 
 
+class SurveySlot(ContractModel):
+    """One slot-texture identity associated with a chosen rvmat."""
+
+    texture: Optional[str] = None
+    constant: Optional[list[FiniteFloat]] = Field(
+        default=None, min_length=4, max_length=4
+    )
+    slot_names: list[str] = Field(default_factory=list)
+    models: list[str] = Field(default_factory=list)
+
+    @field_validator("texture")
+    @classmethod
+    def _texture(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return canonical_path(value, suffix=".paa")
+
+    @field_validator("models")
+    @classmethod
+    def _models(cls, values: list[str]) -> list[str]:
+        return [canonical_model_path(value) for value in values]
+
+
 class SurveyEntry(ContractModel):
     game_path: str
     shader: Optional[str]
     stages: list[SurveyStage]
     models: list[str]
+    slots: list[SurveySlot] = Field(default_factory=list)
     ambiguous: bool = False
-    candidates: list[str] = []
-    notes: list[str] = []
+    candidates: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
     source_size: Optional[int] = Field(default=None, ge=0)
     source_sha256: Optional[str] = Field(
         default=None, pattern=r"^[0-9a-f]{64}$"
@@ -130,6 +154,30 @@ class SurveyMissing(ContractModel):
         return [canonical_model_path(value) for value in values]
 
 
+class SurveyMissingSlotTexture(ContractModel):
+    name: str
+    models: list[str] = Field(default_factory=list)
+    candidates: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def _filename(cls, value: str) -> str:
+        if not value or "/" in value or "\\" in value:
+            raise ValueError("missing slot texture name must be a plain filename")
+        return value.lower()
+
+    @field_validator("models")
+    @classmethod
+    def _models(cls, values: list[str]) -> list[str]:
+        return [canonical_model_path(value) for value in values]
+
+    @field_validator("candidates")
+    @classmethod
+    def _candidates(cls, values: list[str]) -> list[str]:
+        return [canonical_path(value, suffix=".paa") for value in values]
+
+
 class SurveySlotIssue(ContractModel):
     model: str
     slot: str
@@ -148,6 +196,10 @@ class SurveyCounts(ContractModel):
     by_suffix: dict[str, int]
     missing: int = Field(ge=0)
     ambiguous: int = Field(ge=0)
+    # Slot lookups are counted separately from rvmat-stage texture references.
+    slot_textures: int = Field(default=0, ge=0)
+    missing_slot_textures: int = Field(default=0, ge=0)
+    ambiguous_slot_textures: int = Field(default=0, ge=0)
 
 
 class Survey(ContractModel):
@@ -156,6 +208,7 @@ class Survey(ContractModel):
     cfgconvert_version: str
     rvmats: list[SurveyEntry]
     missing_rvmats: list[SurveyMissing]
+    missing_slot_textures: list[SurveyMissingSlotTexture] = Field(default_factory=list)
     slot_issues: list[SurveySlotIssue]
     no_material: list[str]
     empty_slots: list[str] = Field(default_factory=list)
@@ -167,7 +220,9 @@ class Survey(ContractModel):
 
     @model_validator(mode="after")
     def _counts_match(self):
-        expected = _survey_counts(self.rvmats, self.missing_rvmats)
+        expected = _survey_counts(
+            self.rvmats, self.missing_rvmats, self.missing_slot_textures
+        )
         if self.counts != expected:
             raise ValueError("survey counts do not match its entries")
         return self
@@ -208,7 +263,9 @@ def texture_suffix(game_path: str) -> str:
 
 
 def _survey_counts(
-    entries: Sequence[SurveyEntry], missing: Sequence[SurveyMissing]
+    entries: Sequence[SurveyEntry],
+    missing: Sequence[SurveyMissing],
+    missing_slot_textures: Sequence[SurveyMissingSlotTexture] = (),
 ) -> SurveyCounts:
     shaders: Counter[str] = Counter(entry.shader or "unknown" for entry in entries)
     textures = {
@@ -218,6 +275,17 @@ def _survey_counts(
         if stage.kind == "texture" and stage.game_path is not None
     }
     suffixes: Counter[str] = Counter(texture_suffix(path) for path in textures)
+    slot_textures = {
+        slot.texture
+        for entry in entries
+        for slot in entry.slots
+        if slot.texture is not None
+    }
+    # As with rvmat ambiguity, count affected chosen rows rather than candidates.
+    ambiguous_slot_rows = sum(
+        any(note.startswith("ambiguous slot texture ") for note in entry.notes)
+        for entry in entries
+    )
     return SurveyCounts(
         rvmats=len(entries),
         by_shader=dict(sorted(shaders.items())),
@@ -225,6 +293,9 @@ def _survey_counts(
         by_suffix=dict(sorted(suffixes.items())),
         missing=len(missing),
         ambiguous=sum(entry.ambiguous for entry in entries),
+        slot_textures=len(slot_textures),
+        missing_slot_textures=len(missing_slot_textures),
+        ambiguous_slot_textures=ambiguous_slot_rows,
     )
 
 
@@ -282,6 +353,39 @@ def parse_slot_name(slot: str) -> MaterialSlot:
     )
 
 
+def _slot_name(raw: str) -> str:
+    """Remove Blender suffixes without changing the original slot spelling."""
+
+    value = raw.strip()
+    if not value[:4].casefold() == "p3d:":
+        return value
+    parts = value[4:].split("::")
+    # Each part retains its leading/trailing whitespace and the original '::'
+    # separators.  Only a numeric suffix immediately before that whitespace is
+    # removed.
+    normalized = [re.sub(r"\.\d{3}(?=\s*$)", "", part) for part in parts]
+    return "P3D:" + "::".join(normalized)
+
+
+def _slot_constant(slot: MaterialSlot) -> Optional[list[float]]:
+    if slot.procedural is None:
+        return None
+    kind, colour = _procedural_colour(slot.procedural)
+    if kind is None or colour is None or kind.casefold() != "co":
+        return None
+    return colour
+
+
+def _slot_identity(
+    texture: Optional[str], constant: Optional[list[float]]
+) -> tuple[str, Any]:
+    if constant is not None:
+        return ("constant", tuple(constant))
+    if texture is not None:
+        return ("texture", texture)
+    return ("empty", None)
+
+
 def _folder_parts(game_path: str) -> list[str]:
     return game_path.rsplit("/", 1)[0].split("/") if "/" in game_path else []
 
@@ -298,44 +402,78 @@ def _common_folder_prefix(left: str, right: str) -> int:
 
 
 class ArchiveIndex:
-    """Use the A3 resolver and add a case-insensitive rvmat filename index."""
+    """Index rvmat and PAA filenames in one walk of the unpacked archives."""
 
     def __init__(self, root: Path):
         self.resolver = GamePathResolver(Path(root))
-        self._rvmats: dict[str, list[tuple[str, ResolvedModel]]] = {}
-        by_game_path: dict[str, ResolvedModel] = {}
-        # UnpackedResolver owns archive discovery; only its initialized archive
-        # map is reused here to enumerate rvmat filenames.
+        self._indexes: dict[str, dict[str, list[tuple[str, ResolvedModel]]]] = {
+            ".rvmat": {},
+            ".paa": {},
+        }
+        # Keep the Round 1 attribute available to callers that inspected it.
+        self._rvmats = self._indexes[".rvmat"]
+        self._paas = self._indexes[".paa"]
+        by_game_path: dict[str, dict[str, ResolvedModel]] = {
+            ".rvmat": {},
+            ".paa": {},
+        }
+        # UnpackedResolver owns archive discovery; reuse its initialized archive
+        # map while enumerating both filename indexes.
         for prefix, archive_folder in self.resolver.archive_folders():
             for path in archive_folder.rglob("*"):
                 if path.is_symlink() or not path.is_file():
                     continue
-                if path.suffix.casefold() != ".rvmat":
+                extension = path.suffix.casefold()
+                if extension not in by_game_path:
                     continue
                 relative = path.relative_to(archive_folder).as_posix()
                 game_path = canonical_path(
-                    prefix.rstrip("\\/") + "/" + relative, suffix=".rvmat"
+                    prefix.rstrip("\\/") + "/" + relative, suffix=extension
                 )
                 resolved = self.resolver.resolve(game_path)
                 if resolved is not None:
-                    by_game_path[game_path] = resolved
-        for game_path, resolved in sorted(by_game_path.items()):
-            filename = game_path.rsplit("/", 1)[-1].casefold()
-            self._rvmats.setdefault(filename, []).append((game_path, resolved))
-        for candidates in self._rvmats.values():
-            candidates.sort(key=lambda item: item[0])
+                    by_game_path[extension][game_path] = resolved
+        for extension, paths in by_game_path.items():
+            for game_path, resolved in sorted(paths.items()):
+                filename = game_path.rsplit("/", 1)[-1].casefold()
+                self._indexes[extension].setdefault(filename, []).append(
+                    (game_path, resolved)
+                )
+            for candidates in self._indexes[extension].values():
+                candidates.sort(key=lambda item: item[0])
 
-    def game_paths(self) -> set[str]:
+    def game_paths(self, extension: Optional[str] = None) -> set[str]:
+        # No argument retains the Round 1 rvmat-only helper contract.
+        extension = extension or ".rvmat"
+        extension = extension.casefold()
+        if not extension.startswith("."):
+            extension = "." + extension
         return {
             game_path
-            for candidates in self._rvmats.values()
+            for candidates in self._indexes[extension].values()
             for game_path, _resolved in candidates
         }
 
-    def lookup(self, filename: str, model: str) -> Lookup:
+    def all_game_paths(self) -> set[str]:
+        return {
+            game_path
+            for index in self._indexes.values()
+            for candidates in index.values()
+            for game_path, _resolved in candidates
+        }
+
+    def lookup(
+        self, filename: str, model: str, extension: str = ".rvmat"
+    ) -> Lookup:
+        extension = extension.casefold()
+        if not extension.startswith("."):
+            extension = "." + extension
+        if extension not in self._indexes:
+            raise ValueError(f"unsupported archive index extension: {extension}")
         model = canonical_model_path(model)
         candidates = sorted(
-            self._rvmats.get(filename.casefold(), []), key=lambda item: item[0]
+            self._indexes[extension].get(filename.casefold(), []),
+            key=lambda item: item[0],
         )
         if not candidates:
             return Lookup(game_path=None, candidates=(), chosen=None)
@@ -350,6 +488,9 @@ class ArchiveIndex:
             candidates=tuple(game_path for game_path, _item in candidates),
             chosen=chosen,
         )
+
+    def lookup_paa(self, filename: str, model: str) -> Lookup:
+        return self.lookup(filename, model, ".paa")
 
 
 def _load_models(path: Path) -> ModelsInput:
@@ -388,7 +529,7 @@ def _select_models(
                     known.update(_known_keys(slot.rvmat))
                 known.update(_known_keys(raw_slot))
         if index is not None:
-            for game_path in index.game_paths():
+            for game_path in index.all_game_paths():
                 known.update(_known_keys(game_path))
         requested_values = [_request_keys(value) for value in only]
         unknown = [
@@ -406,6 +547,10 @@ def _select_models(
             for raw_slot in row.material_slots:
                 slot = parse_slot_name(raw_slot)
                 row_keys.update(_known_keys(raw_slot))
+                if slot.texture and index is not None:
+                    chosen_texture = index.lookup_paa(slot.texture, row.model).game_path
+                    if chosen_texture is not None:
+                        row_keys.update(_known_keys(chosen_texture))
                 if slot.rvmat:
                     row_keys.update(_known_keys(slot.rvmat))
                     if index is not None:
@@ -434,6 +579,10 @@ def _filter_slots(
         for raw_slot in row.material_slots:
             slot = parse_slot_name(raw_slot)
             keys = _known_keys(raw_slot)
+            if slot.texture:
+                chosen_texture = index.lookup_paa(slot.texture, row.model).game_path
+                if chosen_texture is not None:
+                    keys.update(_known_keys(chosen_texture))
             if slot.rvmat:
                 keys.update(_known_keys(slot.rvmat))
                 chosen = index.lookup(slot.rvmat, row.model).game_path
@@ -499,6 +648,22 @@ def _stage_to_survey(stage: Stage) -> SurveyStage:
     )
 
 
+def _base_slots(base: dict[str, Any]) -> list[SurveySlot]:
+    records = base.get("slots", {})
+    ordered = sorted(
+        records.items(), key=lambda item: (item[0][0], str(item[0][1]))
+    )
+    return [
+        SurveySlot(
+            texture=record["texture"],
+            constant=record["constant"],
+            slot_names=sorted(record["slot_names"]),
+            models=sorted(record["models"]),
+        )
+        for _identity, record in ordered
+    ]
+
+
 def _entry_from_parsed(
     base: dict[str, Any], parsed: Any, *, text: Optional[str]
 ) -> SurveyEntry:
@@ -511,6 +676,7 @@ def _entry_from_parsed(
         shader=_safe_shader(parsed.shader),
         stages=[_stage_to_survey(stage) for stage in parsed.stages],
         models=base["models"],
+        slots=_base_slots(base),
         ambiguous=base["ambiguous"],
         candidates=base["candidates"],
         notes=sorted(set(notes)),
@@ -568,6 +734,7 @@ def run_survey(
     existing = _existing_survey(output)
     usages: dict[str, dict[str, Any]] = {}
     missing_usage: dict[str, dict[str, Any]] = {}
+    missing_slot_usage: dict[str, dict[str, Any]] = {}
     no_material: set[str] = set()
     empty_slots: set[str] = set()
     slot_issues: list[SurveySlotIssue] = []
@@ -587,6 +754,33 @@ def run_survey(
                         message=slot.issue or "invalid material slot",
                     )
                 )
+
+            # Resolve the slot colour independently of the rvmat lookup.  A
+            # texture-only slot still contributes to the missing-texture index.
+            slot_constant = _slot_constant(slot)
+            texture_lookup: Optional[Lookup] = None
+            if slot.texture:
+                texture_lookup = index.lookup_paa(slot.texture, row.model)
+                if texture_lookup.chosen is None or texture_lookup.game_path is None:
+                    key = slot.texture.casefold()
+                    record = missing_slot_usage.setdefault(
+                        key,
+                        {
+                            "name": slot.texture.lower(),
+                            "models": set(),
+                            "notes": {"missing slot texture"},
+                        },
+                    )
+                    record["models"].add(row.model)
+            if slot.procedural is not None and slot_constant is None:
+                slot_issues.append(
+                    SurveySlotIssue(
+                        model=row.model,
+                        slot=_slot_name(raw_slot),
+                        message="generated slot colour is not a decodable CO colour",
+                    )
+                )
+
             if not slot.rvmat:
                 continue
             lookup = index.lookup(slot.rvmat, row.model)
@@ -605,6 +799,7 @@ def run_survey(
                     "game_path": key,
                     "models": set(),
                     "candidates": set(),
+                    "slots": {},
                     "ambiguous": False,
                     "notes": set(),
                 },
@@ -618,17 +813,58 @@ def run_survey(
                     f"chosen {key}"
                 )
 
+            texture_path = (
+                texture_lookup.game_path if texture_lookup is not None else None
+            )
+            # Empty and unresolved textures share the required -|<rvmat>
+            # material identity; their individual names remain in diagnostics.
+            identity = _slot_identity(texture_path, slot_constant)
+            slot_record = record["slots"].setdefault(
+                identity,
+                {
+                    "texture": texture_path,
+                    "constant": slot_constant,
+                    "slot_names": set(),
+                    "models": set(),
+                },
+            )
+            slot_record["slot_names"].add(_slot_name(raw_slot))
+            slot_record["models"].add(row.model)
+            if texture_lookup is not None and texture_lookup.ambiguous:
+                record["notes"].add(
+                    f"ambiguous slot texture {slot.texture}; "
+                    f"{len(texture_lookup.candidates)} candidates; chosen {texture_path}"
+                )
+            elif slot.texture and texture_lookup is not None and texture_path is None:
+                record["notes"].add(f"missing slot texture {slot.texture}")
+
     if (only or limit is not None) and existing is not None and not force:
         old_identities = {entry.game_path.casefold() for entry in existing.rvmats}
         old_identities.update(record.rvmat.casefold() for record in existing.missing_rvmats)
+        old_identities.update(
+            "slot:" + record.name.casefold()
+            for record in existing.missing_slot_textures
+        )
         old_models = set(existing.no_material) | set(existing.empty_slots)
         old_models.update(issue.model for issue in existing.slot_issues)
         for entry in existing.rvmats:
             old_models.update(entry.models)
-        for record in existing.missing_rvmats:
+            for slot in entry.slots:
+                old_models.update(slot.models)
+                identity = _slot_identity(slot.texture, slot.constant)
+                old_identities.add(
+                    f"{entry.game_path}|{identity[0]}:{identity[1]}"
+                )
+        for record in [*existing.missing_rvmats, *existing.missing_slot_textures]:
             old_models.update(record.models)
         old_identities.update("model:" + model for model in old_models)
         new_identities = set(usages) | set(missing_usage)
+        new_identities.update("slot:" + key for key in missing_slot_usage)
+        new_identities.update(
+            f"{game_path}|{identity[0]}:{identity[1]}"
+            for game_path, record in usages.items()
+            for identity in record["slots"]
+        )
         new_identities.update("model:" + row.model for row in rows)
         if old_identities - new_identities:
             raise ValueError("refusing to overwrite a survey with a partial run")
@@ -655,6 +891,7 @@ def run_survey(
                     shader=None,
                     stages=[],
                     models=base["models"],
+                    slots=_base_slots(base),
                     ambiguous=base["ambiguous"],
                     candidates=base["candidates"],
                     notes=sorted(set(base["notes"])),
@@ -688,6 +925,7 @@ def run_survey(
                 old.model_copy(
                     update={
                         "models": base["models"],
+                        "slots": _base_slots(base),
                         "ambiguous": base["ambiguous"],
                         "candidates": base["candidates"],
                         "notes": sorted(set(cached_notes)),
@@ -719,6 +957,7 @@ def run_survey(
             "command": "survey",
             "rvmats": len(usages),
             "missing_rvmats": len(missing_usage),
+            "missing_slot_textures": len(missing_slot_usage),
             "to_convert": len(jobs),
             "cached": cached,
             "commands": commands,
@@ -756,6 +995,7 @@ def run_survey(
                     shader=None,
                     stages=[],
                     models=base["models"],
+                    slots=_base_slots(base),
                     ambiguous=base["ambiguous"],
                     candidates=base["candidates"],
                     notes=sorted(set(base["notes"])),
@@ -774,6 +1014,7 @@ def run_survey(
                     shader=None,
                     stages=[],
                     models=base["models"],
+                    slots=_base_slots(base),
                     ambiguous=base["ambiguous"],
                     candidates=base["candidates"],
                     notes=sorted(set(base["notes"])),
@@ -794,6 +1035,7 @@ def run_survey(
                 shader=None,
                 stages=[],
                 models=base["models"],
+                slots=_base_slots(base),
                 ambiguous=base["ambiguous"],
                 candidates=base["candidates"],
                 notes=sorted(set(base["notes"])),
@@ -812,11 +1054,21 @@ def run_survey(
         )
         for _key, record in sorted(missing_usage.items())
     ]
+    missing_slots = [
+        SurveyMissingSlotTexture(
+            name=record["name"],
+            models=sorted(record["models"]),
+            candidates=[],
+            notes=sorted(record["notes"]),
+        )
+        for _key, record in sorted(missing_slot_usage.items())
+    ]
     survey = Survey(
-        counts=_survey_counts(entries, missing),
+        counts=_survey_counts(entries, missing, missing_slots),
         cfgconvert_version=TOOL_VERSION,
         rvmats=sorted(entries, key=lambda entry: entry.game_path),
         missing_rvmats=missing,
+        missing_slot_textures=missing_slots,
         slot_issues=sorted(slot_issues, key=lambda issue: (issue.model, issue.slot)),
         no_material=sorted(no_material),
         empty_slots=sorted(empty_slots),
@@ -828,6 +1080,7 @@ def run_survey(
         "command": "survey",
         "rvmats": len(entries),
         "missing_rvmats": len(missing),
+        "missing_slot_textures": len(missing_slots),
         "to_convert": len(jobs),
         "cached": cached,
         "counts": survey.counts.model_dump(mode="json"),

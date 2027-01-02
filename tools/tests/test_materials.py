@@ -494,6 +494,9 @@ def test_survey_and_convert_outputs_validate_against_shipped_schemas(tmp_path, m
         "by_suffix": {"_co": 1, "_nohq": 1, "_smdi": 1},
         "missing": 1,
         "ambiguous": 0,
+        "slot_textures": 1,
+        "missing_slot_textures": 0,
+        "ambiguous_slot_textures": 0,
     }
     assert survey["no_material"] == [MODEL, "dz/test/near/no_material_only.p3d"]
     assert survey["empty_slots"] == ["dz/test/near/empty_slots.p3d"]
@@ -521,7 +524,7 @@ def test_survey_and_convert_outputs_validate_against_shipped_schemas(tmp_path, m
         textures,
         json.loads((TOOLS_DIR / "schemas" / "textures_manifest.schema.json").read_text()),
     )
-    material = materials["materials"]["dz/test/near/wall.rvmat"]
+    material = materials["materials"]["dz/test/near/wall_co.paa|dz/test/near/wall.rvmat"]
     assert material["alpha"] == "cutout" and material["two_sided"] is True
     assert material["base_color"]["png"].endswith("_bc.png")
     assert material["normal"]["png"].endswith("_n.png")
@@ -542,8 +545,15 @@ def test_procedural_constant_material_validates(tmp_path, monkeypatch):
     write_json(setup["mapping"], mapping)
     run_basic_convert(setup)
     materials = json.loads((setup["survey"].parent / "materials.json").read_text())
-    material = materials["materials"]["dz/test/near/wall.rvmat"]
-    assert material["orm"] == {"constant": [0.5, 0.0, 1.0, 1.0]}
+    material = materials["materials"]["dz/test/near/wall_co.paa|dz/test/near/wall.rvmat"]
+    colour = [0.5, 0.0, 1.0, 1.0]
+    source = Image.new(
+        "RGB", (1, 1), tuple(round(value * 255) for value in colour[:3])
+    )
+    expected = pack_orm(source).getpixel((0, 0))
+    assert material["orm"] == {
+        "constant": [value / 255.0 for value in expected] + [1.0]
+    }
     jsonschema.validate(
         materials,
         json.loads((TOOLS_DIR / "schemas" / "materials.schema.json").read_text()),
@@ -691,3 +701,237 @@ class Later;
     assert parsed.shader == "Super"
     textures = {stage.index: stage.game_path for stage in parsed.stages}
     assert textures[1] == textures[2] == textures[3]
+
+
+def test_slot_texture_lookup_constants_and_missing_are_surveyed(tmp_path, monkeypatch):
+    tools = make_fake_tools(tmp_path, monkeypatch)
+    root = tmp_path / "unpacked"
+    prefix = BS.join(("DZ", "test")) + BS
+    make_archive(
+        root,
+        "archive",
+        prefix,
+        {
+            "near/data/Shared.PAA": b"near",
+            "far/shared.paa": b"far",
+            "near/shared.rvmat": b"rvmat",
+        },
+    )
+    model = BS.join(("dz", "test", "near", "model.p3d"))
+    models_path = tmp_path / "slot_models.json"
+    write_json(
+        models_path,
+        {
+            "schema_version": 1,
+            "models": [
+                a3_model_row(
+                    model,
+                    "ok",
+                    [
+                        "P3D: Shared.PAA.001 :: Shared.RVMAT.002",
+                        "P3D: absent.paa :: shared.rvmat",
+                        "P3D: #(argb,8,8,3)color(0.25,0.5,0.75,1.0,co) :: shared.rvmat",
+                        "P3D:  :: shared.rvmat",
+                    ],
+                )
+            ],
+        },
+    )
+    output = tmp_path / "slot_survey" / "survey.json"
+    run_survey(
+        models_path=models_path,
+        unpacked_root=root,
+        output=output,
+        cfgconvert_cmd=tools["cfg"],
+    )
+    survey = json.loads(output.read_text(encoding="utf-8"))
+    texture_index.Survey.model_validate(survey)
+    entry = survey["rvmats"][0]
+    assert entry["game_path"] == "dz/test/near/shared.rvmat"
+    assert len(entry["slots"]) == 3
+    texture_slot = next(slot for slot in entry["slots"] if slot["texture"])
+    assert texture_slot["texture"] == "dz/test/near/data/shared.paa"
+    assert texture_slot["slot_names"] == ["P3D: Shared.PAA :: Shared.RVMAT"]
+    constant_slot = next(slot for slot in entry["slots"] if slot["constant"])
+    assert constant_slot["constant"] == [0.25, 0.5, 0.75, 1.0]
+    empty_slot = next(
+        slot
+        for slot in entry["slots"]
+        if slot["texture"] is None and slot["constant"] is None
+    )
+    assert "P3D:  :: shared.rvmat" in empty_slot["slot_names"]
+    assert survey["missing_slot_textures"][0]["name"] == "absent.paa"
+    assert survey["counts"]["slot_textures"] == 1
+    assert survey["counts"]["missing_slot_textures"] == 1
+    assert survey["counts"]["ambiguous_slot_textures"] == 1
+    assert any(
+        "ambiguous slot texture" in note for note in entry["notes"]
+    )
+
+
+def test_slot_source_materials_v2_and_shared_rvmat_maps(tmp_path, monkeypatch):
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    (setup["archive"] / "near" / "wall2_co.paa").write_bytes(b"second colour")
+    payload = json.loads(setup["models"].read_text(encoding="utf-8"))
+    row = payload["models"][0]
+    row["material_slots"] = [
+        "P3D: wall_co.paa.001 :: wall.rvmat.002",
+        "P3D: wall2_co.paa :: wall.rvmat",
+        "P3D: #(argb,8,8,3)color(0.25,0.5,0.75,1.0,co) :: wall.rvmat",
+        "P3D:  :: wall.rvmat",
+        "P3D: absent.paa :: wall.rvmat",
+    ]
+    payload["models"] = [row]
+    payload["counts"] = {"ok": 1, "failed": 0, "missing": 0}
+    write_json(setup["models"], payload)
+    run_basic_survey(setup)
+    write_json(
+        setup["mapping"],
+        {
+            "schema_version": 1,
+            "default": {
+                "missing": {
+                    "base_color": {"constant": [0.1, 0.2, 0.3, 1.0]},
+                    "normal": "null",
+                    "specular": "null",
+                }
+            },
+            "shaders": {
+                "Multi": {
+                    "base_color": {"source": "slot"},
+                    "normal": {"stage": 1},
+                    "specular": {"stage": 4},
+                }
+            },
+        },
+    )
+    report = run_basic_convert(setup)
+    assert report["exit_code"] == 0
+    survey = json.loads(setup["survey"].read_text(encoding="utf-8"))
+    texture_index.Survey.model_validate(survey)
+    materials = json.loads(
+        (setup["survey"].parent / "materials.json").read_text(encoding="utf-8")
+    )
+    textures = json.loads(
+        (setup["survey"].parent / "textures_manifest.json").read_text(encoding="utf-8")
+    )
+    jsonschema.validate(
+        materials,
+        json.loads((TOOLS_DIR / "schemas" / "materials.schema.json").read_text()),
+    )
+    jsonschema.validate(
+        textures,
+        json.loads((TOOLS_DIR / "schemas" / "textures_manifest.schema.json").read_text()),
+    )
+    assert materials["schema_version"] == 2
+    rvmat = "dz/test/near/wall.rvmat"
+    wall_key = f"dz/test/near/wall_co.paa|{rvmat}"
+    wall2_key = f"dz/test/near/wall2_co.paa|{rvmat}"
+    constant_key = f"const:0.25,0.5,0.75,1.0|{rvmat}"
+    empty_key = f"-|{rvmat}"
+    assert set(materials["materials"]) == {
+        wall_key,
+        wall2_key,
+        constant_key,
+        empty_key,
+    }
+    wall = materials["materials"][wall_key]
+    wall2 = materials["materials"][wall2_key]
+    assert wall["base_color"]["png"].endswith("wall_co_bc.png")
+    assert wall2["base_color"]["png"].endswith("wall2_co_bc.png")
+    assert wall["normal"] == wall2["normal"]
+    assert wall["orm"] == wall2["orm"]
+    assert wall["slot_names"] == ["P3D: wall_co.paa :: wall.rvmat"]
+    assert materials["materials"][constant_key]["base_color"] == {
+        "constant": [0.25, 0.5, 0.75, 1.0]
+    }
+    assert materials["materials"][empty_key]["base_color"] == {
+        "constant": [0.1, 0.2, 0.3, 1.0]
+    }
+    second_texture = next(
+        entry for entry in textures["textures"] if entry["source"].endswith("wall2_co.paa")
+    )
+    assert second_texture["output_map"] == "bc"
+
+
+def test_shader_missing_policy_inherits_and_overrides_per_role():
+    entry = SurveyEntry(
+        game_path="dz/test/near/wall.rvmat",
+        shader="Multi",
+        stages=[SurveyStage(index=0, kind="empty")],
+        models=[MODEL],
+    )
+    default = {
+        "missing": {
+            "base_color": {"constant": [0.1, 0.2, 0.3, 1.0]},
+            "normal": {"constant": [0.5, 0.5, 1.0, 1.0]},
+            "specular": "null",
+        }
+    }
+    inherited_mapping = MappingDocument.model_validate(
+        {
+            "schema_version": 1,
+            "default": default,
+            "shaders": {"Multi": {"base_color": {"stage": 0}}},
+        }
+    )
+    assert inherited_mapping.shaders["Multi"].missing.base_color.constant == [
+        0.1,
+        0.2,
+        0.3,
+        1.0,
+    ]
+    inherited = pack_maps._plan_material(entry, inherited_mapping)
+    assert inherited.choices["base_color"].value.constant == [0.1, 0.2, 0.3, 1.0]
+    assert inherited.choices["normal"].value.constant == [0.5, 0.5, 1.0, 1.0]
+    assert inherited.choices["specular"].value is None
+
+    overridden_mapping = MappingDocument.model_validate(
+        {
+            "schema_version": 1,
+            "default": default,
+            "shaders": {
+                "Multi": {
+                    "base_color": {"stage": 0},
+                    "missing": {"base_color": None},
+                }
+            },
+        }
+    )
+    overridden = pack_maps._plan_material(entry, overridden_mapping)
+    assert overridden.choices["base_color"].value is None
+    assert overridden.choices["normal"].value.constant == [0.5, 0.5, 1.0, 1.0]
+    assert overridden.choices["specular"].value is None
+
+
+def test_orm_constant_uses_image_packing_for_both_gloss_settings(monkeypatch):
+    colour = [0.5, 0.0, 1.0, 1.0]
+    source = Image.new(
+        "RGB", (1, 1), tuple(round(value * 255) for value in colour[:3])
+    )
+    entry = SurveyEntry(
+        game_path="dz/test/near/wall.rvmat",
+        shader="Multi",
+        stages=[
+            SurveyStage(
+                index=2,
+                kind="procedural",
+                procedural_kind="DTSMDI",
+                colour=colour,
+            )
+        ],
+        models=[MODEL],
+    )
+    mapping = MappingDocument.model_validate(
+        {
+            "schema_version": 1,
+            "shaders": {"Multi": {"specular": {"kind": "DTSMDI"}}},
+        }
+    )
+    for inverted in (True, False):
+        monkeypatch.setattr(pack_maps, "SMDI_GLOSS_INVERTED", inverted)
+        expected = pack_orm(source).getpixel((0, 0))
+        expected_constant = [value / 255.0 for value in expected] + [1.0]
+        assert pack_maps.pack_orm_constant(colour) == expected_constant
+        plan = pack_maps._plan_material(entry, mapping)
+        assert plan.choices["specular"].value.constant == expected_constant

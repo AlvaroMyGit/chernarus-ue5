@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["schema_version", "materials", "no_material"],
   "properties": {
-    "schema_version": { "type": "integer", "const": 1 },
+    "schema_version": { "type": "integer", "const": 2 },
     "materials": {
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/material" }
@@ -54,11 +54,22 @@
         { "type": "null" }
       ]
     },
+    "rvmat_path": {
+      "type": "string",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.rvmat$"
+    },
+    "paa_path": {
+      "type": "string",
+      "pattern": "^(?!/)(?![A-Za-z]:)(?![\\s\\S]*[A-Z])(?![\\s\\S]*\\x00)[\\s\\S]+\\.paa$"
+    },
     "material": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "shader",
+        "rvmat",
+        "slot_texture",
+        "slot_names",
         "base_color",
         "normal",
         "orm",
@@ -69,6 +80,17 @@
       ],
       "properties": {
         "shader": { "type": "string", "minLength": 1 },
+        "rvmat": { "$ref": "#/$defs/rvmat_path" },
+        "slot_texture": {
+          "anyOf": [
+            { "$ref": "#/$defs/paa_path" },
+            { "type": "null" }
+          ]
+        },
+        "slot_names": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "base_color": { "$ref": "#/$defs/nullable_map_value" },
         "normal": { "$ref": "#/$defs/nullable_map_value" },
         "orm": { "$ref": "#/$defs/nullable_map_value" },

@@ -25,11 +25,12 @@ uv run python 05_materials/materials_cli.py convert \
 
 The actual executable command can include arguments and quoted Windows paths.
 `survey` runs `CfgConvert -txt -dst DST SRC` for each distinct chosen rvmat.
-`convert` runs `ImageToPAA SRC DST` for each distinct texture stage. Both commands
-accept `--dry-run`, `--only MODEL_OR_RVMAT ...`, `--limit N`, and `--force`.
-Both commands accept `--max-failure-ratio` (default 0.05). `convert` also
-accepts `--flip-green`; its exit code is 1 when the failed-plus-missing texture
-ratio exceeds that value. Survey uses the same option for CfgConvert failures.
+`convert` runs `ImageToPAA SRC DST` for each distinct selected texture stage or
+slot colour. Both commands accept `--dry-run`, `--only MODEL_OR_RVMAT ...`,
+`--limit N`, and `--force`. Both commands accept `--max-failure-ratio` (default
+0.05). `convert` also accepts `--flip-green`; its exit code is 1 when the
+failed-plus-missing texture ratio exceeds that value. Survey uses the same
+option for CfgConvert failures.
 A dry run prints the real commands and counts and writes nothing. For `survey`,
 a model filter selects the whole model, while an rvmat filter selects only its
 matching slots. Partial runs are refused when they would drop an existing rvmat
@@ -50,38 +51,49 @@ case paths with `/` separators.
   ordered stages, models, ambiguity candidates, notes, and CfgConvert cache
   fingerprints. A stage is `texture`, `procedural`, or `empty`; procedural color
   stages retain `procedural_kind` and the four `colour` values.
+- `slots`: each rvmat row also has one record per distinct slot colour identity.
+  A record contains `texture` (a game path or null), `constant` (four normalized
+  channels or null), the original A3 `slot_names` with Blender numeric suffixes
+  removed, and the `models` using that identity. Empty and unresolved slot
+  textures share the null/null identity.
 - `missing_rvmats`: distinct slot rvmat filenames that could not be found, with
   their models and a `missing rvmat` note. These have no chosen game path and
   therefore do not become keys in `materials.json`.
-- `slot_issues`: malformed slots and slots with a texture but no rvmat part.
+- `missing_slot_textures`: distinct slot PAA filenames that could not be found,
+  with their models and a `missing slot texture` note. Ambiguous slot lookups
+  choose the nearest candidate and are reported in the rvmat row's notes.
+- `slot_issues`: malformed slots, unsupported generated slot colours, and slots
+  with a texture but no rvmat part.
 - `no_material`: models with a `P3D: no material.NNN` slot.
 - `empty_slots`: models with no material slots, kept visible even though they
   contribute no rvmat rows.
-- `counts`: chosen rvmat total, shader counts, distinct texture-stage total and
-  suffix counts, missing rvmat names, and ambiguous chosen rvmat rows. `missing`
-  counts distinct missing filenames, not slot occurrences; `ambiguous` counts
-  chosen rows, not candidates.
+- `counts`: chosen rvmat total, shader counts, distinct rvmat-stage texture
+  total and suffix counts, missing rvmat names, ambiguous chosen rvmat rows,
+  distinct resolved slot textures, missing slot texture names, and affected
+  rows with ambiguous slot textures. The existing `textures` and `by_suffix`
+  counts remain stage-based; slot textures have their own count.
 
-Lookup is case-insensitive. If several files have the requested rvmat filename,
-the candidate whose folder has the longest path-component prefix with the
-model's folder is chosen, with lexical order breaking ties. Every multi-candidate
-lookup remains marked `ambiguous`, including the chosen path and candidates.
-Missing rvmat files and missing shader IDs are notes, not run-fatal errors.
+Lookup is case-insensitive for both rvmats and PAA files. If several files have
+the requested filename, the candidate whose folder has the longest path-component
+prefix with the model's folder is chosen, with lexical order breaking ties. Every
+multi-candidate lookup remains marked `ambiguous`, including the chosen path and
+candidates. Missing files and missing shader IDs are notes, not run-fatal errors.
 Unknown parser keys remain in the parser's returned values.
 
 CfgConvert cache hits require the same source size, source SHA-256, pipeline
 `TOOL_VERSION`, and cached text file. The pipeline version is changed when the
 converter behavior changes; no unsupported version query is made to the external
 executable. The survey failure ratio covers attempted CfgConvert conversions;
-missing and ambiguous rvmat lookups remain non-fatal and do not contribute to it.
-The A3 resolver is subclassed for extension-agnostic `.rvmat` and `.paa` lookup;
-the A3 files themselves are unchanged.
+missing and ambiguous rvmat or slot lookups remain non-fatal and do not contribute
+to it. The A3 resolver is subclassed for extension-agnostic `.rvmat` and `.paa`
+lookup; the A3 files themselves are unchanged.
 
 ## Mapping contract
 
 `mapping.json` is validated with pydantic and has schema version 1. Shader names
-are matched case-insensitively. A role can be a stage number, `{"stage": N}`, or
-`{"kind": "KIND"}` for a procedural stage. The complete shape is:
+are matched case-insensitively. A role can be a stage number, `{"stage": N}`,
+`{"kind": "KIND"}` for a procedural stage, or `{"source": "slot"}` for BaseColor.
+The complete shape is:
 
 ```json
 {
@@ -89,7 +101,7 @@ are matched case-insensitively. A role can be a stage number, `{"stage": N}`, or
   "default": {"alpha": "opaque", "two_sided": false},
   "shaders": {
     "ExampleShader": {
-      "base_color": {"stage": 0},
+      "base_color": {"source": "slot"},
       "normal": {"stage": 1},
       "specular": {"kind": "DTSMDI"},
       "alpha": "cutout",
@@ -112,11 +124,20 @@ are matched case-insensitively. A role can be a stage number, `{"stage": N}`, or
 `base_color`, `normal`, and `specular` select the three roles. `alpha` is
 `opaque`, `cutout`, or `blend`; `two_sided` is a boolean. A procedural policy of
 `constant` emits `{"constant": [r,g,b,a]}` rather than a PNG; `skip` emits null.
-A missing policy accepts JSON `null`, the string `"null"`, or a constant object. An explicitly null role
-disables that map. An absent role key uses only the suffix defaults (`_co`/`_ca`,
-`_nohq`/`_no`, and `_smdi`) and adds a note. Unknown shader classes use the
-optional default mapping or those suffix defaults and are noted. An out-of-range
-stage index or an unknown procedural kind is also a note, not an exception.
+A missing policy accepts JSON `null`, the string `"null"`, or a constant object.
+An explicitly null role disables that map. An absent role key uses only the
+suffix defaults (`_co`/`_ca`, `_nohq`/`_no`, and `_smdi`) and adds a note. Unknown
+shader classes use the optional default mapping or those suffix defaults and are
+noted. An out-of-range stage index or an unknown procedural kind is also a note,
+not an exception.
+
+A shader with no `missing` key inherits `default.missing`. If a shader has a
+partial `missing` object, only the roles explicitly present in that object
+override the default; the other roles inherit it. An explicit JSON null remains
+an override. `source: "slot"` is valid only for `base_color`: it uses the slot
+PAA's converted BaseColor PNG, or its generated constant, and uses the BaseColor
+missing policy when the slot has no colour.
+
 Unmapped texture and procedural stages are recorded in `notes`; detail, macro,
 animated UV, decal, and vertex-color behavior is not emulated.
 
@@ -141,14 +162,34 @@ can change them after an editor check:
   gloss. The source specular channel is not represented in ORM. This SMDI channel
   interpretation is also unverified.
 
+Procedural and missing-policy ORM constants use the same `pack_orm` function as
+images. Their RGB values are quantized through a 1x1 RGB image and returned as
+normalized 8-bit-equivalent channels; the fourth value is the original alpha.
+This keeps constant and image ORM packing consistent when gloss inversion or the
+named channel choices change.
+
 `textures_manifest.json` has one row per selected distinct source PAA. Its
 `output_map` is the stable primary role (`bc`, then `n`, then `orm`, then
-`other`), while `output_maps` records every role that source fed. This preserves
-sources shared by multiple materials without duplicate source rows. Failed rows,
-including absent sources, have no PNG path and carry short messages without
-absolute paths. The schema also permits `missing` for externally produced
-manifests; this converter emits `failed` for an absent PAA source.
+`other`), while `output_maps` records every role that source fed. Slot colour
+sources therefore record `bc`. This preserves sources shared by multiple
+materials without duplicate source rows. Failed rows, including absent sources,
+have no PNG path and carry short messages without absolute paths. The schema also
+permits `missing` for externally produced manifests; this converter emits
+`failed` for an absent PAA source.
+
+## Materials manifest
+
+`materials.json` has schema version 2 and one entry per `(slot colour, rvmat)`
+identity. The key is `<texture game path>|<rvmat game path>`,
+`const:r,g,b,a|<rvmat game path>` for a generated slot colour, or
+`-|<rvmat game path>` when the slot has no resolved colour. Every entry retains
+`shader`, `base_color`, `normal`, `orm`, `alpha`, `two_sided`, `notes`, and
+`models`, and adds `rvmat`, `slot_texture`, and `slot_names`. Normal, ORM, alpha,
+and rvmat-level notes are shared by entries with the same rvmat; BaseColor and
+the slot metadata are specific to the entry.
 
 Both output manifests are validated by pydantic and by the shipped JSON Schema
-before atomic writing. Unreal material instances and master materials are a
-separate follow-up.
+before atomic writing. The survey is validated by its pydantic contract before
+writing. Existing v1 materials manifests are read only to protect partial-run
+checks and are replaced by v2 on a full conversion. Unreal material instances
+and master materials are a separate follow-up.

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Optional, Sequence, Union
+from typing import Any, Literal, Optional, Sequence, Union
 
 import numpy as np
 from PIL import Image
@@ -37,7 +38,7 @@ from paa_convert import (
     convert_textures,
     output_map_pair,
 )
-from texture_index import Survey, SurveyEntry, SurveyStage, texture_suffix
+from texture_index import Survey, SurveyEntry, SurveySlot, SurveyStage, texture_suffix
 
 # These are deliberately assumptions, not verified DayZ channel contracts.
 # Claude can change them after inspecting the editor result.
@@ -58,6 +59,7 @@ class ContractModel(BaseModel):
 class MappingStage(ContractModel):
     stage: Optional[int] = Field(default=None, ge=0)
     kind: Optional[str] = None
+    source: Optional[Literal["slot"]] = None
 
     @model_validator(mode="before")
     @classmethod
@@ -68,8 +70,9 @@ class MappingStage(ContractModel):
 
     @model_validator(mode="after")
     def _one_selector(self):
-        if (self.stage is None) == (self.kind is None):
-            raise ValueError("a mapping stage needs exactly one of stage or kind")
+        selectors = [self.stage is not None, self.kind is not None, self.source is not None]
+        if sum(selectors) != 1:
+            raise ValueError("a mapping role needs exactly one of stage, kind, or source")
         return self
 
 
@@ -98,11 +101,50 @@ class ShaderMapping(ContractModel):
     procedural: ProceduralPolicy = Field(default_factory=ProceduralPolicy)
     missing: MissingPolicy = Field(default_factory=MissingPolicy)
 
+    @model_validator(mode="after")
+    def _slot_source_is_base_color_only(self):
+        for role in ("normal", "specular"):
+            selector = getattr(self, role)
+            if selector is not None and selector.source is not None:
+                raise ValueError(f"source 'slot' is valid for base_color only: {role}")
+        return self
+
+
+def _with_inherited_missing(
+    shader_map: ShaderMapping, default: Optional[ShaderMapping]
+) -> ShaderMapping:
+    """Merge missing policies by role without losing explicit JSON nulls."""
+
+    if default is None:
+        return shader_map
+    default_missing = default.missing
+    if "missing" not in shader_map.model_fields_set:
+        return shader_map.model_copy(update={"missing": default_missing})
+    explicit = shader_map.missing.model_fields_set
+    values = {
+        role: getattr(default_missing, role)
+        for role in ("base_color", "normal", "specular")
+    }
+    for role in explicit:
+        values[role] = getattr(shader_map.missing, role)
+    merged = MissingPolicy.model_validate(values)
+    return shader_map.model_copy(update={"missing": merged})
+
 
 class MappingDocument(ContractModel):
     schema_version: Literal[1] = 1
     shaders: dict[str, ShaderMapping] = Field(default_factory=dict)
     default: Optional[ShaderMapping] = None
+
+    @model_validator(mode="after")
+    def _inherit_default_missing(self):
+        if self.default is None:
+            return self
+        shaders = {
+            name: _with_inherited_missing(shader, self.default)
+            for name, shader in self.shaders.items()
+        }
+        return self.model_copy(update={"shaders": shaders})
 
 
 class MapValue(ContractModel):
@@ -130,6 +172,9 @@ class MapValue(ContractModel):
 
 class MaterialEntry(ContractModel):
     shader: str = Field(min_length=1)
+    rvmat: str
+    slot_texture: Optional[str]
+    slot_names: list[str]
     base_color: Optional[MapValue]
     normal: Optional[MapValue]
     orm: Optional[MapValue]
@@ -138,14 +183,60 @@ class MaterialEntry(ContractModel):
     notes: list[str]
     models: list[str]
 
+    @field_validator("rvmat")
+    @classmethod
+    def _rvmat(cls, value: str) -> str:
+        return canonical_path(value, suffix=".rvmat")
+
+    @field_validator("slot_texture")
+    @classmethod
+    def _slot_texture(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return canonical_path(value, suffix=".paa")
+
     @field_validator("models")
     @classmethod
     def _models(cls, values: list[str]) -> list[str]:
         return [canonical_model_path(value) for value in values]
 
 
+def _constant_text(values: Sequence[float]) -> str:
+    return ",".join(str(float(value)) for value in values)
+
+
+def _normalize_material_key(key: str, entry: MaterialEntry) -> str:
+    if key.count("|") != 1:
+        raise ValueError("material key must contain one slot/rvmat separator")
+    slot_part, rvmat_part = key.split("|")
+    rvmat = canonical_path(rvmat_part, suffix=".rvmat")
+    if rvmat != entry.rvmat:
+        raise ValueError("material key rvmat does not match its entry")
+    if slot_part == "-":
+        if entry.slot_texture is not None:
+            raise ValueError("empty material key requires a null slot_texture")
+        return f"-|{rvmat}"
+    if slot_part.casefold().startswith("const:"):
+        raw_values = slot_part.split(":", 1)[1].split(",")
+        if len(raw_values) != 4:
+            raise ValueError("constant material key needs four channels")
+        try:
+            values = [float(value) for value in raw_values]
+        except ValueError as error:
+            raise ValueError("constant material key has an invalid channel") from error
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError("constant material key has a non-finite channel")
+        if entry.slot_texture is not None:
+            raise ValueError("constant material key requires a null slot_texture")
+        return f"const:{_constant_text(values)}|{rvmat}"
+    texture = canonical_path(slot_part, suffix=".paa")
+    if texture != entry.slot_texture:
+        raise ValueError("material key texture does not match its slot_texture")
+    return f"{texture}|{rvmat}"
+
+
 class MaterialsManifest(ContractModel):
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
     materials: dict[str, MaterialEntry]
     no_material: list[str]
 
@@ -154,9 +245,9 @@ class MaterialsManifest(ContractModel):
     def _material_keys(cls, values: dict[str, MaterialEntry]) -> dict[str, MaterialEntry]:
         result: dict[str, MaterialEntry] = {}
         for key, entry in values.items():
-            normalized = canonical_path(key, suffix=".rvmat")
+            normalized = _normalize_material_key(key, entry)
             if normalized in result:
-                raise ValueError("materials manifest contains duplicate rvmat identities")
+                raise ValueError("materials manifest contains duplicate material identities")
             result[normalized] = entry
         return result
 
@@ -166,10 +257,19 @@ class MaterialsManifest(ContractModel):
         return [canonical_model_path(value) for value in values]
 
 
+class LegacyMaterialsManifest(ContractModel):
+    """Read-only v1 input used to protect existing output during a v2 run."""
+
+    schema_version: Literal[1] = 1
+    materials: dict[str, Any]
+    no_material: list[str]
+
+
 @dataclass
 class RoleChoice:
     stage: Optional[SurveyStage] = None
     source: Optional[str] = None
+    source_slot: bool = False
     value: Optional[MapValue] = None
     notes: list[str] = field(default_factory=list)
 
@@ -182,6 +282,7 @@ class MaterialPlan:
     shader: str
     alpha: str
     two_sided: bool
+    slot: Optional[SurveySlot] = None
 
 
 def _rgba(image: Image.Image) -> np.ndarray:
@@ -238,6 +339,25 @@ def pack_orm(image: Image.Image) -> Image.Image:
     return Image.fromarray(np.stack((ao, roughness, metallic), axis=-1), mode="RGB")
 
 
+def pack_orm_constant(colour: Sequence[float]) -> list[float]:
+    """Pack a normalized procedural colour through the image ORM path.
+
+    The RGB channels are quantized exactly as a 1x1 RGB image would be, then
+    returned in the normalized constant representation used by materials.json.
+    Alpha is metadata and is retained unchanged.
+    """
+
+    if len(colour) != 4:
+        raise ValueError("an ORM constant needs four channels")
+    rgb = tuple(
+        int(round(max(0.0, min(1.0, float(value))) * 255.0))
+        for value in colour[:3]
+    )
+    packed = pack_orm(Image.new("RGB", (1, 1), rgb))
+    ao, roughness, metallic = packed.getpixel((0, 0))
+    return [ao / 255.0, roughness / 255.0, metallic / 255.0, float(colour[3])]
+
+
 def _write_png_atomic(image: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
@@ -267,11 +387,16 @@ def _load_mapping(path: Path) -> MappingDocument:
         raise ValueError(f"invalid mapping {path}: {error}") from error
 
 
-def _load_materials(path: Path) -> Optional[MaterialsManifest]:
+def _load_materials(
+    path: Path,
+) -> Optional[Union[MaterialsManifest, LegacyMaterialsManifest]]:
     if not path.is_file() or path.is_symlink():
         return None
     try:
-        return MaterialsManifest.model_validate_json(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict) and payload.get("schema_version") == 1:
+            return LegacyMaterialsManifest.model_validate(payload)
+        return MaterialsManifest.model_validate(payload)
     except Exception as error:
         raise ValueError(f"invalid existing materials manifest {path}: {error}") from error
 
@@ -313,6 +438,9 @@ def _select_entries(
             add_model(model)
     for record in survey.missing_rvmats:
         rvmat_models.setdefault(record.rvmat, set()).update(record.models)
+        for model in record.models:
+            add_model(model)
+    for record in survey.missing_slot_textures:
         for model in record.models:
             add_model(model)
     for issue in survey.slot_issues:
@@ -377,15 +505,24 @@ def _shader_mapping(
     shader = entry.shader or "unknown"
     for name, value in mapping.shaders.items():
         if name.casefold() == shader.casefold():
-            return value, True, []
+            return _with_inherited_missing(value, mapping.default), True, []
     if mapping.default is not None:
         return mapping.default, False, [f"unmapped shader class '{shader}'; using default mapping"]
     return ShaderMapping(), False, [f"unmapped shader class '{shader}'; using suffix defaults"]
 
 
-def _missing_choice(policy, note: Optional[str] = None) -> RoleChoice:
+def _missing_choice(
+    policy, note: Optional[str] = None, role: Optional[str] = None
+) -> RoleChoice:
     if isinstance(policy, ConstantMapping):
-        return RoleChoice(value=MapValue(constant=policy.constant), notes=[note] if note else [])
+        constant = (
+            pack_orm_constant(policy.constant)
+            if role == "specular"
+            else policy.constant
+        )
+        return RoleChoice(
+            value=MapValue(constant=constant), notes=[note] if note else []
+        )
     return RoleChoice(notes=[note] if note else [])
 
 
@@ -408,11 +545,32 @@ def _role_choice(
     *,
     role_present: bool,
     notes: list[str],
+    slot: Optional[SurveySlot] = None,
 ) -> RoleChoice:
     selector = getattr(shader_map, role)
     if role_present and selector is None:
         return RoleChoice()
+    if role_present and selector.source == "slot":
+        if role != "base_color":
+            notes.append(f"source 'slot' is not valid for {role}")
+            return RoleChoice()
+        if slot is not None:
+            if slot.constant is not None:
+                return RoleChoice(
+                    value=MapValue(constant=slot.constant), source_slot=True
+                )
+            if slot.texture is not None:
+                return RoleChoice(source=slot.texture, source_slot=True)
+        policy = shader_map.missing.base_color
+        return _missing_choice(
+            policy,
+            "slot texture is missing or empty; using missing policy",
+            role,
+        )
     if role_present:
+        if selector.source is not None:
+            notes.append(f"unsupported source '{selector.source}' for {role}")
+            return RoleChoice()
         if selector.stage is not None:
             stage = next((item for item in entry.stages if item.index == selector.stage), None)
             if stage is None:
@@ -437,11 +595,15 @@ def _role_choice(
         stage = _suffix_stage(entry, role)
         if stage is None:
             policy = getattr(shader_map.missing, role)
-            return _missing_choice(policy, f"no {role} texture; using missing policy")
+            return _missing_choice(
+                policy, f"no {role} texture; using missing policy", role
+            )
 
     if stage.kind == "empty":
         policy = getattr(shader_map.missing, role)
-        return _missing_choice(policy, f"mapped stage {stage.index} is empty")
+        return _missing_choice(
+            policy, f"mapped stage {stage.index} is empty", role
+        )
     if stage.kind == "procedural":
         policy = getattr(shader_map.procedural, role)
         if policy == "skip":
@@ -450,14 +612,21 @@ def _role_choice(
         if stage.colour is None:
             notes.append(f"procedural stage {stage.index} has no decodable colour")
             return RoleChoice(stage=stage)
+        constant = (
+            pack_orm_constant(stage.colour)
+            if role == "specular"
+            else stage.colour
+        )
         return RoleChoice(
             stage=stage,
-            value=MapValue(constant=stage.colour),
+            value=MapValue(constant=constant),
         )
     return RoleChoice(stage=stage, source=stage.game_path)
 
 
-def _plan_material(entry: SurveyEntry, mapping: MappingDocument) -> MaterialPlan:
+def _plan_material(
+    entry: SurveyEntry, mapping: MappingDocument, slot: Optional[SurveySlot] = None
+) -> MaterialPlan:
     shader_map, specific, notes = _shader_mapping(entry, mapping)
     choices: dict[str, RoleChoice] = {}
     for role in ("base_color", "normal", "specular"):
@@ -465,7 +634,7 @@ def _plan_material(entry: SurveyEntry, mapping: MappingDocument) -> MaterialPlan
         if specific and not present:
             notes.append(f"missing mapping key '{role}'")
         choices[role] = _role_choice(
-            entry, role, shader_map, role_present=present, notes=notes
+            entry, role, shader_map, role_present=present, notes=notes, slot=slot
         )
         notes.extend(choices[role].notes)
     selected_stages = {
@@ -485,7 +654,19 @@ def _plan_material(entry: SurveyEntry, mapping: MappingDocument) -> MaterialPlan
         shader=entry.shader or "unknown",
         alpha=shader_map.alpha,
         two_sided=shader_map.two_sided,
+        slot=slot,
     )
+
+
+def _material_key(plan: MaterialPlan) -> str:
+    slot = plan.slot
+    if slot is None or (slot.texture is None and slot.constant is None):
+        slot_part = "-"
+    elif slot.constant is not None:
+        slot_part = "const:" + _constant_text(slot.constant)
+    else:
+        slot_part = slot.texture
+    return f"{slot_part}|{plan.entry.game_path}"
 
 
 def _material_entry(
@@ -504,15 +685,19 @@ def _material_entry(
                 values[role] = MapValue(png=texture_png_path(choice.source, role))
         else:
             values[role] = choice.value
+    slot = plan.slot
     return MaterialEntry(
         shader=plan.shader,
+        rvmat=plan.entry.game_path,
+        slot_texture=slot.texture if slot is not None else None,
+        slot_names=list(slot.slot_names) if slot is not None else [],
         base_color=values["base_color"],
         normal=values["normal"],
         orm=values["specular"],
         alpha=plan.alpha,
         two_sided=plan.two_sided,
         notes=sorted(set(notes)),
-        models=plan.entry.models,
+        models=list(slot.models) if slot is not None else plan.entry.models,
     )
 
 
@@ -598,12 +783,18 @@ def run_convert(
     survey = _load_survey(survey_path)
     mapping = _load_mapping(mapping_path)
     selected, selected_models = _select_entries(survey, only, limit)
-    plans = [_plan_material(entry, mapping) for entry in selected]
+    # A rvmat can be used with several slot textures.  Keep one plan per
+    # identity while sharing the rvmat's normal and ORM choices.
+    plans = [
+        _plan_material(entry, mapping, slot)
+        for entry in selected
+        for slot in (entry.slots or [None])
+    ]
     existing_materials = _load_materials(out_dir / "materials.json")
     existing_textures = _load_textures(out_dir / "textures_manifest.json")
     if (only or limit is not None) and not force and existing_materials is not None:
         old_identities = set(existing_materials.materials)
-        new_identities = {entry.game_path for entry in selected}
+        new_identities = {_material_key(plan) for plan in plans}
         old_models = set(existing_materials.no_material) - selected_models
         if old_identities - new_identities or old_models:
             raise ValueError("refusing to overwrite a materials manifest with a partial run")
@@ -656,7 +847,7 @@ def run_convert(
     if dry_run:
         return {
             "command": "convert",
-            "materials": len(selected),
+            "materials": len(plans),
             "textures": len(jobs_to_convert),
             "to_convert": conversion["to_convert"],
             "cached": conversion["cached"],
@@ -670,7 +861,7 @@ def run_convert(
     for plan in plans:
         _pack_plan(plan, out_dir, textures, flip_green=flip_green)
     material_rows = {
-        plan.entry.game_path: _material_entry(plan, textures) for plan in plans
+        _material_key(plan): _material_entry(plan, textures) for plan in plans
     }
     no_material = (
         survey.no_material

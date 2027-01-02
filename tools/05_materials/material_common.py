@@ -198,7 +198,10 @@ def _valid_owned_json(path: Path) -> bool:
         value = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return False
-    return isinstance(value, dict) and value.get("schema_version") == 1
+    return isinstance(value, dict) and (
+        value.get("schema_version") == 1
+        or (path.name == MATERIALS_FILENAME and value.get("schema_version") == 2)
+    )
 
 
 def _atomic_temp_allowed(relative: str, filename: str) -> bool:
