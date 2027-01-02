@@ -254,7 +254,7 @@ class MaterialSlot:
     rvmat: Optional[str] = None
     issue: Optional[str] = None
     raw: str = ""
-    # A generated colour such as "#(argb,8,8,3)color(0.5,0.5,0.5,1.0,co)" in the texture part.
+    # A generated CO/CA colour such as "#(argb,8,8,3)color(0.5,0.5,0.5,1.0,co)".
     procedural: Optional[str] = None
 
 
@@ -396,7 +396,7 @@ def _slot_constant(slot: MaterialSlot) -> Optional[list[float]]:
     if slot.procedural is None:
         return None
     kind, colour = _procedural_colour(slot.procedural)
-    if kind is None or colour is None or kind.casefold() != "co":
+    if kind is None or colour is None or kind.casefold() not in {"co", "ca"}:
         return None
     return colour
 
@@ -823,7 +823,7 @@ def run_survey(
                     SurveySlotIssue(
                         model=row.model,
                         slot=_slot_name(raw_slot),
-                        message="generated slot colour is not a decodable CO colour",
+                        message="generated slot colour is not a decodable colour",
                     )
                 )
 

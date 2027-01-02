@@ -760,6 +760,16 @@ def _material_entry(
         else:
             values[role] = choice.value
     slot = plan.slot
+    alpha = plan.alpha
+    two_sided = plan.two_sided
+    if (
+        slot is not None
+        and slot.constant is not None
+        and plan.choices["base_color"].source_slot  # only when the slot colour is the base colour
+    ):
+        alpha = "blend" if slot.constant[3] < 1.0 else "opaque"
+        if alpha == "blend":
+            two_sided = False  # only a translucent constant is forced one sided
     return MaterialEntry(
         shader=plan.shader,
         rvmat=plan.entry.game_path,
@@ -768,8 +778,8 @@ def _material_entry(
         base_color=values["base_color"],
         normal=values["normal"],
         orm=values["specular"],
-        alpha=plan.alpha,
-        two_sided=plan.two_sided,
+        alpha=alpha,
+        two_sided=two_sided,
         notes=sorted(set(notes)),
         models=list(slot.models) if slot is not None else plan.entry.models,
     )
