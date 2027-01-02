@@ -48,6 +48,9 @@ ORIENTATIONS = ("none", "flip-v", "flip-h", "flip-vh")
 ORIENTATION_STATEMENT = "north-up; column index = east; row 0 = north"
 SAMPLE_SEED = 20240517
 SAMPLE_TILES = 64
+# Measured on the island: the right orientation scores 1.86 (all seams) / 1.90 (sample), the wrong ones 2.63 to
+# 3.53. Tiles are DXT-compressed one by one, so even a correct stitch is well above 1.0.
+DEFAULT_MAX_SEAM_RATIO = 2.2
 MANIFEST_FILENAME = "ground_manifest.json"
 MARKER_FILENAME = ".ground_pipeline.json"
 OrientationName = Literal["auto", "none", "flip-v", "flip-h", "flip-vh"]
@@ -920,7 +923,7 @@ def run_mosaic(
     jobs: int = 4,
     force: bool = False,
     dry_run: bool = False,
-    max_seam_ratio: float = 1.6,
+    max_seam_ratio: float = DEFAULT_MAX_SEAM_RATIO,
     tile_size: int = REAL_TILE_SIZE,
     grid_size: int = REAL_GRID_SIZE,
     metres_per_tile: int = METRES_PER_TILE,
@@ -1079,9 +1082,11 @@ def run_mosaic(
         full_score=round(full_score, 6),
         worst=[_round_seam_entry(entry) for entry in worst],
     )
-    if raw_scores[chosen] > max_seam_ratio:
+    # The limit applies to the sample and to the whole grid: a lucky smooth sample must not hide a bad stitch.
+    worst_score = max(raw_scores[chosen], full_score)
+    if worst_score > max_seam_ratio:
         failures = [
-            f"best orientation {chosen} has seam ratio {raw_scores[chosen]:.6f}; "
+            f"best orientation {chosen} has seam ratio {worst_score:.6f}; "
             f"limit is {max_seam_ratio:.6f}"
         ]
         manifest = _make_manifest(

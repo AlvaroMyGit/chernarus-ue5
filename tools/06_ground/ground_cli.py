@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ground import run_mosaic
+from ground import DEFAULT_MAX_SEAM_RATIO, run_mosaic
 
 
 def _mosaic_command(args: argparse.Namespace) -> dict:
@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     mosaic.add_argument("--jobs", type=int, default=4)
     mosaic.add_argument("--force", action="store_true")
     mosaic.add_argument("--dry-run", action="store_true")
-    mosaic.add_argument("--max-seam-ratio", type=float, default=1.6)
+    mosaic.add_argument("--max-seam-ratio", type=float, default=DEFAULT_MAX_SEAM_RATIO)
     # These defaults are the real island contract.  The small overrides are
     # intentionally available for generated, fast synthetic grids.
     mosaic.add_argument("--tile-size", type=int, default=512)

@@ -362,3 +362,12 @@ def test_cli_help_and_invalid_jobs(tmp_path, monkeypatch, capsys):
     )
     assert exit_code == 2
     assert "jobs" in capsys.readouterr().err
+
+
+def test_the_default_seam_limit_separates_the_measured_scores():
+    # Measured on the island: the right orientation scores 1.86 to 1.90, the wrong ones 2.63 and more.
+    assert 1.9 < ground.DEFAULT_MAX_SEAM_RATIO < 2.63
+    args = ground_cli.build_parser().parse_args(
+        ["mosaic", "--layers-dir", "a", "--out-dir", "b", "--imagetopaa-cmd", "c"]
+    )
+    assert args.max_seam_ratio == ground.DEFAULT_MAX_SEAM_RATIO
