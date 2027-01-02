@@ -1,4 +1,4 @@
-"""Build a north-up ground-colour mosaic from a complete tile grid."""
+"""Build north-up ground colour or RGBA mask mosaics from complete tile grids."""
 
 from __future__ import annotations
 
@@ -135,7 +135,8 @@ class SeamCheck(ContractModel):
 
 
 class GroundManifest(ContractModel):
-    schema_version: Literal[1] = 1
+    # Version 1 is retained for satellite manifests; mask manifests use version 2.
+    schema_version: Literal[1, 2] = 1
     kind: Kind
     tile_size_px: int = Field(ge=2)
     tile_grid: list[int] = Field(min_length=2, max_length=2)
@@ -147,6 +148,7 @@ class GroundManifest(ContractModel):
     orientation_statement: str
     seam_check: Optional[SeamCheck] = None
     resampling: Literal["box"] = "box"
+    channels: Optional[Literal["rgb", "rgba_unmodified"]] = None
     tool_version: str = Field(min_length=1)
     status: Literal["ok", "failed"]
     outputs: list[OutputManifestEntry] = Field(default_factory=list)
@@ -176,10 +178,22 @@ class GroundManifest(ContractModel):
         if len({entry.tile for entry in self.tiles}) != len(self.tiles):
             raise ValueError("ground manifest contains duplicate tile names")
         if self.status == "ok":
-            if self.orientation == "auto" or self.seam_check is None:
-                raise ValueError("a successful mosaic needs a chosen orientation and seam check")
-            if set(self.orientation_scores) != set(ORIENTATIONS):
-                raise ValueError("a successful mosaic needs all four orientation scores")
+            if self.orientation == "auto":
+                raise ValueError("a successful mosaic needs a chosen orientation")
+            if self.kind == "satellite":
+                if self.seam_check is None:
+                    raise ValueError("a successful satellite mosaic needs a seam check")
+                if set(self.orientation_scores) != set(ORIENTATIONS):
+                    raise ValueError("a successful satellite mosaic needs all four orientation scores")
+                if self.channels not in (None, "rgb"):
+                    raise ValueError("satellite mosaics contain RGB channels")
+            else:
+                if self.orientation_requested == "auto" or self.orientation == "auto":
+                    raise ValueError("mask mosaics need an explicit orientation")
+                if self.seam_check is not None or self.orientation_scores:
+                    raise ValueError("mask mosaics do not have a seam check")
+                if self.channels != "rgba_unmodified" or self.schema_version != 2:
+                    raise ValueError("mask manifests must declare unmodified RGBA channels")
             if len(self.outputs) != 3 or self.failures:
                 raise ValueError("a successful mosaic needs three outputs and no failures")
             if any(entry.status != "ok" for entry in self.tiles):
@@ -187,6 +201,8 @@ class GroundManifest(ContractModel):
         else:
             if self.outputs or not self.failures:
                 raise ValueError("a failed manifest needs no outputs and at least one failure")
+            if self.kind == "mask" and self.channels != "rgba_unmodified":
+                raise ValueError("mask manifests must declare unmodified RGBA channels")
         return self
 
 
@@ -245,11 +261,12 @@ def tile_png_relative(tile: Tile) -> str:
     return f"tiles/{tile.name}.png"
 
 
-def output_filenames(full_size: int) -> list[str]:
+def output_filenames(full_size: int, kind: Kind = "satellite") -> list[str]:
+    stem = "ground_color" if kind == "satellite" else "ground_mask"
     return [
-        f"ground_color_{full_size}.png",
-        f"ground_color_{full_size // 2}.png",
-        f"ground_color_{full_size // 4}.png",
+        f"{stem}_{full_size}.png",
+        f"{stem}_{full_size // 2}.png",
+        f"{stem}_{full_size // 4}.png",
     ]
 
 
@@ -327,8 +344,10 @@ def _fingerprint(tile: Tile) -> None:
         ) from error
 
 
-def valid_tile_png(path: Path, tile_size: int = REAL_TILE_SIZE) -> bool:
-    """Return whether a path is a regular, valid PNG of the expected tile size."""
+def valid_tile_png(
+    path: Path, tile_size: int = REAL_TILE_SIZE, kind: Kind = "satellite"
+) -> bool:
+    """Return whether a path is a regular, valid PNG of the expected kind and size."""
 
     path = Path(path)
     if path.is_symlink() or not path.is_file():
@@ -336,6 +355,8 @@ def valid_tile_png(path: Path, tile_size: int = REAL_TILE_SIZE) -> bool:
     try:
         with Image.open(path) as image:
             if image.format != "PNG" or image.size != (tile_size, tile_size):
+                return False
+            if kind == "mask" and image.mode != "RGBA":
                 return False
             image.verify()
         return True
@@ -578,7 +599,7 @@ def _manifest_files(path: Path) -> Optional[set[str]]:
         value = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return None
-    if not isinstance(value, dict) or value.get("schema_version") != 1:
+    if not isinstance(value, dict) or value.get("schema_version") not in {1, 2}:
         return None
     files: set[str] = set()
     outputs = value.get("outputs", [])
@@ -655,8 +676,11 @@ def _cache_hit(
     out_dir: Path,
     tile_size: int,
     force: bool,
+    kind: Kind = "satellite",
 ) -> bool:
     if force or previous is None or previous.tool_version != TOOL_VERSION:
+        return False
+    if previous.kind != kind:
         return False
     old = next((entry for entry in previous.tiles if entry.tile == tile.name), None)
     if old is None or old.status != "ok":
@@ -668,11 +692,15 @@ def _cache_hit(
     ):
         return False
     path = checked_output_path(out_dir, tile_png_relative(tile))
-    return valid_tile_png(path, tile_size)
+    return valid_tile_png(path, tile_size, kind)
 
 
 def _convert_tile(
-    tile: Tile, prefix: Sequence[str], out_dir: Path, tile_size: int
+    tile: Tile,
+    prefix: Sequence[str],
+    out_dir: Path,
+    tile_size: int,
+    kind: Kind = "satellite",
 ) -> tuple[str, Optional[str]]:
     relative = tile_png_relative(tile)
     destination = checked_output_path(out_dir, relative)
@@ -696,7 +724,7 @@ def _convert_tile(
             return_code = completed.returncode
         except OSError as error:
             return "failed", f"could not start ImageToPAA: {type(error).__name__}"
-        if temporary.is_file() and valid_tile_png(temporary, tile_size):
+        if temporary.is_file() and valid_tile_png(temporary, tile_size, kind):
             os.replace(temporary, destination)
             return "ok", None
         if return_code:
@@ -754,6 +782,7 @@ def _make_manifest(
     failures: Sequence[str],
 ) -> GroundManifest:
     return GroundManifest(
+        schema_version=2 if kind == "mask" else 1,
         kind=kind,
         tile_size_px=tile_size,
         tile_grid=[grid_size, grid_size],
@@ -764,6 +793,7 @@ def _make_manifest(
         orientation_scores={name: round(scores[name], 6) for name in scores},
         orientation_statement=ORIENTATION_STATEMENT,
         seam_check=seam_check,
+        channels="rgba_unmodified" if kind == "mask" else None,
         tool_version=TOOL_VERSION,
         status=status,
         outputs=list(outputs),
@@ -774,6 +804,9 @@ def _make_manifest(
 
 def _write_manifest(out_dir: Path, manifest: GroundManifest) -> None:
     payload = manifest.model_dump(mode="json")
+    if manifest.channels is None:
+        # Keep satellite manifests byte-compatible with the A9 contract.
+        payload.pop("channels")
     schema_path = _HERE.parent / "schemas" / "ground_manifest.schema.json"
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     validate_json_schema(payload, schema)
@@ -798,15 +831,18 @@ def _atomic_save_image(image: Image.Image, out_dir: Path, relative: str) -> None
             temporary.unlink()
 
 
-def _check_full_mosaic(path: Path, expected_size: int) -> None:
+def _check_full_mosaic(
+    path: Path, expected_size: int, expected_mode: str = "RGB"
+) -> None:
     old_limit = Image.MAX_IMAGE_PIXELS
     # This is the only reopen of the full-size mosaic.  Its 268 million pixels
     # exceed Pillow's default warning limit, so disable that limit for this file
     # deliberately and restore the process setting immediately afterwards.
+    # An RGBA mask is about 1.07 GB rather than the RGB satellite image's 805 MB.
     Image.MAX_IMAGE_PIXELS = None
     try:
         with Image.open(path) as image:
-            if image.format != "PNG" or image.mode != "RGB" or image.size != (
+            if image.format != "PNG" or image.mode != expected_mode or image.size != (
                 expected_size,
                 expected_size,
             ):
@@ -877,6 +913,59 @@ def _build_outputs(
     ]
 
 
+def _build_mask_outputs(
+    tiles: Sequence[Tile],
+    out_dir: Path,
+    tile_size: int,
+    grid_size: int,
+    orientation: str,
+) -> list[OutputManifestEntry]:
+    """Assemble RGBA masks without converting or premultiplying any channel."""
+
+    full_size = tile_size * grid_size
+    filenames = output_filenames(full_size, "mask")
+    mosaic = Image.new("RGBA", (full_size, full_size))
+    try:
+        for tile in sorted(tiles, key=lambda item: (item.row, item.column)):
+            path = checked_output_path(out_dir, tile_png_relative(tile))
+            with Image.open(path) as source:
+                if source.size != (tile_size, tile_size) or source.mode != "RGBA":
+                    raise ValueError(f"converted mask has wrong format: {tile.name}")
+                oriented = apply_orientation(source, orientation)
+                try:
+                    mosaic.paste(
+                        oriented,
+                        (tile.column * tile_size, tile.row * tile_size),
+                    )
+                finally:
+                    oriented.close()
+        _atomic_save_image(mosaic, out_dir, filenames[0])
+        _check_full_mosaic(
+            checked_output_path(out_dir, filenames[0]), full_size, "RGBA"
+        )
+        # Pillow's BOX resampler filters each channel independently.  In
+        # particular, alpha is not used to premultiply the colour channels.
+        half_size = full_size // 2
+        half = mosaic.resize((half_size, half_size), Image.Resampling.BOX)
+    finally:
+        mosaic.close()
+    try:
+        _atomic_save_image(half, out_dir, filenames[1])
+        quarter_size = full_size // 4
+        quarter = half.resize((quarter_size, quarter_size), Image.Resampling.BOX)
+    finally:
+        half.close()
+    try:
+        _atomic_save_image(quarter, out_dir, filenames[2])
+    finally:
+        quarter.close()
+    return [
+        _output_entry(out_dir, filenames[0], full_size),
+        _output_entry(out_dir, filenames[1], half_size),
+        _output_entry(out_dir, filenames[2], quarter_size),
+    ]
+
+
 def _report(
     *,
     exit_code: int,
@@ -932,13 +1021,15 @@ def run_mosaic(
         raise ValueError("jobs must be a positive integer")
     if orientation not in ("auto", *ORIENTATIONS):
         raise ValueError(f"unknown orientation: {orientation}")
+    if kind == "mask" and orientation == "auto":
+        raise ValueError("mask mosaics require an explicit orientation, not auto")
     if not isinstance(max_seam_ratio, (int, float)) or isinstance(max_seam_ratio, bool):
         raise ValueError("max seam ratio must be a finite non-negative number")
     if not math.isfinite(max_seam_ratio) or max_seam_ratio < 0:
         raise ValueError("max seam ratio must be a finite non-negative number")
     out_dir = Path(out_dir)
     full_size = tile_size * grid_size
-    root_files = output_filenames(full_size)
+    root_files = output_filenames(full_size, kind)
     prefix = command_prefix(imagetopaa_cmd, "ImageToPAA")
     tiles = discover_tiles(layers_dir, kind, grid_size)
     for tile in tiles:
@@ -957,7 +1048,7 @@ def run_mosaic(
     cached = 0
     pending: list[Tile] = []
     for tile in tiles:
-        if _cache_hit(tile, previous, out_dir, tile_size, force):
+        if _cache_hit(tile, previous, out_dir, tile_size, force, kind):
             tile.status = "ok"
             tile.message = None
             tile.png = tile_png_relative(tile)
@@ -990,7 +1081,7 @@ def run_mosaic(
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             results = list(
                 pool.map(
-                    lambda tile: _convert_tile(tile, prefix, out_dir, tile_size),
+                    lambda tile: _convert_tile(tile, prefix, out_dir, tile_size, kind),
                     pending,
                 )
             )
@@ -1025,6 +1116,72 @@ def run_mosaic(
             to_convert=len(pending),
             orientation=orientation,
             failures=failures,
+            manifest=MANIFEST_FILENAME,
+        )
+
+    if kind == "mask":
+        invalid_masks: list[str] = []
+        for tile in tiles:
+            path = checked_output_path(out_dir, tile_png_relative(tile))
+            if not valid_tile_png(path, tile_size, "mask"):
+                tile.status = "failed"
+                tile.message = f"converted mask is not a valid {tile_size} x {tile_size} RGBA PNG"
+                tile.png = None
+                invalid_masks.append(f"{tile.name}: {tile.message}")
+        if invalid_masks:
+            manifest = _make_manifest(
+                kind=kind,
+                tile_size=tile_size,
+                grid_size=grid_size,
+                metres_per_tile=metres_per_tile,
+                requested=orientation,
+                chosen=orientation,
+                scores={},
+                seam_check=None,
+                outputs=[],
+                tiles=tiles,
+                status="failed",
+                failures=invalid_masks,
+            )
+            _write_manifest(out_dir, manifest)
+            return _report(
+                exit_code=1,
+                dry_run=False,
+                kind=kind,
+                tile_count=len(tiles),
+                cached=cached,
+                to_convert=len(pending),
+                orientation=orientation,
+                failures=invalid_masks,
+                manifest=MANIFEST_FILENAME,
+            )
+        outputs = _build_mask_outputs(
+            tiles, out_dir, tile_size, grid_size, orientation
+        )
+        manifest = _make_manifest(
+            kind=kind,
+            tile_size=tile_size,
+            grid_size=grid_size,
+            metres_per_tile=metres_per_tile,
+            requested=orientation,
+            chosen=orientation,
+            scores={},
+            seam_check=None,
+            outputs=outputs,
+            tiles=tiles,
+            status="ok",
+            failures=[],
+        )
+        _write_manifest(out_dir, manifest)
+        return _report(
+            exit_code=0,
+            dry_run=False,
+            kind=kind,
+            tile_count=len(tiles),
+            cached=cached,
+            to_convert=len(pending),
+            orientation=orientation,
+            outputs=[entry.file for entry in outputs],
             manifest=MANIFEST_FILENAME,
         )
 

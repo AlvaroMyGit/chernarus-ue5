@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/cell_layers.schema.json",
+  "title": "South-up ground cell material table",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool_version",
+    "grid_size",
+    "grid_shape",
+    "cell_size_m",
+    "orientation",
+    "row_major",
+    "png_orientation",
+    "invalid_png_value",
+    "a9_tile_grid",
+    "cells_per_tile",
+    "materials",
+    "grid",
+    "issues"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "tool_version": { "type": "string", "minLength": 1 },
+    "grid_size": { "type": "integer", "minimum": 1 },
+    "grid_shape": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "cell_size_m": { "type": "integer", "minimum": 1 },
+    "orientation": { "type": "string", "const": "row 0 = south edge, column 0 = west edge" },
+    "row_major": { "type": "boolean", "const": true },
+    "png_orientation": { "type": "string", "const": "north-up; row 0 = north" },
+    "invalid_png_value": { "type": "integer", "const": 65535 },
+    "a9_tile_grid": { "type": "integer", "minimum": 1 },
+    "cells_per_tile": { "type": "integer", "minimum": 1 },
+    "materials": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/material" }
+    },
+    "grid": {
+      "type": "array",
+      "description": "Material-table indices in south-up row-major order; -1 marks an invalid source cell.",
+      "items": {
+        "type": "array",
+        "items": { "type": "integer", "minimum": -1 }
+      }
+    },
+    "issues": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/issue" }
+    }
+  },
+  "$defs": {
+    "layer_id": {
+      "anyOf": [
+        { "type": "string", "pattern": "^l(0[0-9]|1[0-4])$" },
+        { "type": "null" }
+      ]
+    },
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "layers"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "layers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/layer_id" },
+          "minItems": 5,
+          "maxItems": 5
+        }
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["row", "column", "material_index", "name", "reason", "layer"],
+      "properties": {
+        "row": { "type": "integer", "minimum": 0 },
+        "column": { "type": "integer", "minimum": 0 },
+        "material_index": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string" },
+        "reason": {
+          "type": "string",
+          "enum": ["empty", "unparsable", "index", "unknown_layer"]
+        },
+        "layer": { "$ref": "#/$defs/layer_id" }
+      }
+    }
+  }
+}
