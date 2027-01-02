@@ -69,7 +69,8 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 |---|---|---|---|---|
 | A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | mirrored objects, scale axis order, 480 m placement shards with an index. Described in `docs/briefs/A1-placements-hardening.md` | done (PR 12) |
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | the five loot economy XML files to validated JSON, and `verify-instances`, which checks loot positions against the placed objects. Brief: `docs/briefs/A2-cle-parsers.md` | done (PR 14, PR 15) |
-| A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`. Brief: `docs/briefs/A3-blender-convert.md`. Geometry only, textures and materials are A4 | wip |
+| A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`. Brief: `docs/briefs/A3-blender-convert.md`. Geometry only, textures and materials are A4 | done (PR 19). 700 of 703 Cherno models convert; the 3 failures are tents with an empty first LOD. Bounding centre subtracted (`docs/contracts/mesh_axes.md`) |
+| A4 | Materials and textures | `vibe/materials-textures-dbc11f` | `.paa` to PNG, `.rvmat` to `materials.json`, `_co`/`_nohq`/`_smdi` remapped to BaseColor, Normal and ORM (AGENTS.md section 5). Brief still to write | not started |
 
 ### Track B: Claude
 
@@ -79,8 +80,8 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | B1 | Mesh-axis contract | `claude/mesh-axis-contract` | `docs/contracts/mesh_axes.md`: p3d to FBX axis and scale settings that match `transform.py`. Measured on one asset, confirmed with a placed firestation in B2 | done |
 | B2 | Landscape import and landmark check | `claude/landscape-import` | `ChernarusUE5Editor` module (`UChernarusLandscapeLibrary`), `Content/Python/import_landscape.py` (exact readback of all 64,009 vertices, collision cross-check), `Content/Python/verify_landmark.py` (firestation placed, bounds match to 0.00 cm), matrix convention pinned in `docs/contracts/mesh_axes.md` | done (PR 13) |
 | B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | done |
-| B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | wip (A1 and B2 done) |
-| B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | blocked on A2 (in review) |
+| B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | done (PR 21). All nine Cherno shards, 700 real meshes from A3 plus 3 placeholders; 214 of 214 sampled instances match. Asset paths: `docs/contracts/ue_asset_paths.md` |
+| B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | ready (A2 done) |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
 
@@ -93,7 +94,7 @@ Replication and anything multi-module stays with Claude.
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
 | C1 | Review PR 13 (B2) | none, read-only | independent review of the Landscape import; 8 findings, all confirmed and fixed. The build and re-run on Windows belong to B2 | done |
-| C2 | Repository safeguards | `agy/repo-safeguards` | the repository items under "To do" below. Brief: `docs/briefs/C2-repo-safeguards.md` | wip |
+| C2 | Repository safeguards | `agy/repo-safeguards` | the repository items under "To do" below. Brief: `docs/briefs/C2-repo-safeguards.md` | done (PR 20) |
 
 Antigravity also reviews every later Claude PR. Those reviews need no branch.
 
@@ -101,16 +102,18 @@ Antigravity also reviews every later Claude PR. Those reviews need no branch.
 
 Repository (slice C2):
 
-- [ ] CI check that fails when a game file is committed (`.pbo`, `.wrp`, `.p3d`,
+- [x] CI check that fails when a game file is committed (`.pbo`, `.wrp`, `.p3d`,
       `.paa`, `.rvmat`, game `.xml`). `.gitignore` covers the known folders and
       file types, but not game `.xml`, or converted `.png` and `.json` files, in
       other places, and `git add -f` skips it.
-- [ ] The same check as a local pre-push hook. The repository is public, so CI
+- [x] The same check as a local pre-push hook. The repository is public, so CI
       alone reports the problem after the file is already out. A hook does
       nothing until it is enabled, so document the command and run it on both
       machines. It can be skipped with `--no-verify`, so CI stays necessary.
-- [ ] `ruff` linting in CI.
-- [ ] Read-only `permissions` for the CI workflow.
+      Done in PR 20; enabling it on each machine is still a human step
+      (`tools/hooks/README.md`).
+- [x] `ruff` linting in CI.
+- [x] Read-only `permissions` for the CI workflow.
 - [ ] One command that runs the parsers on the real files and compares the
       counts with the brief. Local only; CI never sees game files. Claude writes
       this one in `tools/checks/`, because it needs the data.
@@ -169,8 +172,8 @@ install or update.
 | `dayz-wrp-reader` clone | ready, in `external/dayz-wrp-reader` beside the repo folder (pass `--reader-path`) |
 | DayZ Server files | `raw_data/cle/chernarusplus/` holds the five files the A2 parser reads: `db/types.xml`, `cfglimitsdefinition.xml`, `cfglimitsdefinitionuser.xml`, `mapgroupproto.xml`, `mapgrouppos.xml`. All are identical to the server install. It also holds files the parser does not read (`cfgeconomycore.xml`, `cfgspawnabletypes.xml`, and a flat copy of `types.xml`) |
 | DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert, and BankRev (`Bin\PboUtils`, the unpacker the route uses). No P: drive mounted yet. Object Builder cannot open the game's binarized (ODOL) models; the Blender add-on route from B3 can (`docs/spikes/p3d-route.md`) |
-| Python pipeline and tests | ready (`uv`); 190 tests pass, 3 skipped |
-| `vibe` and `agy` CLIs | ready, signed in (each answered a one-word prompt). `vibe` is on the PATH. `agy` is on the system PATH but not in every shell (a tool shell started earlier misses it); call `%LOCALAPPDATA%\agy\bin\agy.exe` by full path |
+| Python pipeline and tests | ready (`uv`); 317 tests pass, 3 skipped |
+| `vibe` and `agy` CLIs | ready, signed in (each answered a one-word prompt). `vibe` is on the PATH. `agy` is on the system PATH but not in every shell (a tool shell started earlier misses it); call `%LOCALAPPDATA%\agy\bin\agy.exe` by full path. Neither can run `git commit` or `git push` in a headless run: allow rules with wildcards in their own settings did not match (tried 2027-01-02, reverted). Run them interactively and approve each git command, or let Claude commit under their name |
 | `gh` | logged in |
 | Server target build | confirmed not possible: UnrealBuildTool reports "Server targets are not currently supported from this engine distribution". The repo has no Server target file either. Use a PIE dedicated server |
 
@@ -186,8 +189,9 @@ install or update.
 
 ## Known open risks
 
-- The `.p3d` conversion route is proven on one model only (B3). Doing it in bulk
-  is slice A3.
+- Bulk `.p3d` conversion is proven on the Cherno tile only (700 of 703 models,
+  first LOD only, no materials). The full map has thousands more models and
+  needs the same archives unpacked (about 8 GB for the Cherno tile's 26).
 - Full-map Landscape size is undecided (2017 or 4033 vertices); not needed for
   the sandbox.
 - Gameplay C++ must pass the `Net PktLag=100` check before merge (`AGENTS.md`).
