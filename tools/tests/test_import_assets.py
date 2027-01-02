@@ -33,7 +33,7 @@ def script():
 def test_parse_args_defaults_and_flags(script):
     options = script["parse_args"]([])
     assert options == {"master_root": "/Game/Materials/Masters", "masters": True, "replace": False,
-                       "plan": None, "png_root": None, "limit": None, "dry_run": False}
+                       "plan": None, "png_root": None, "limit": None, "dry_run": False, "fbx_root": None}
     options = script["parse_args"](["--replace", "--no-masters", "--master-root", "/Game/Test/M"])
     assert options["master_root"] == "/Game/Test/M" and options["masters"] is False and options["replace"] is True
 
@@ -49,7 +49,7 @@ def test_a_plan_turns_the_masters_step_off_unless_asked(script):
 @pytest.mark.parametrize(
     "argv",
     [["--nope"], ["--master-root"], ["--master-root", "Game/M"], ["--master-root", "/Game/M/"], ["--master-root", "/Game/a b"],
-     ["--plan", "p.json"], ["--png-root", "out"], ["--limit", "5"], ["--dry-run"],
+     ["--plan", "p.json"], ["--png-root", "out"], ["--limit", "5"], ["--dry-run"], ["--fbx-root", "fbx"],
      ["--plan", "p.json", "--png-root", "out", "--dry-run", "--masters"],
      ["--plan", "p.json", "--png-root", "out", "--limit", "abc"], ["--plan", "p.json", "--png-root", "out", "--limit", "0"]],
 )
@@ -128,9 +128,9 @@ def test_load_plan_accepts_a_good_plan_and_refuses_bad_ones(script, tmp_path):
 
 def test_select_plan_limits_materials_and_their_textures(script):
     plan = plan_dict()
-    textures, materials = script["select_plan"](plan, None)
-    assert len(textures) == 3 and len(materials) == 2
-    textures, materials = script["select_plan"](plan, 1)
+    textures, materials, meshes = script["select_plan"](plan, None)
+    assert len(textures) == 3 and len(materials) == 2 and meshes == []
+    textures, materials, meshes = script["select_plan"](plan, 1)
     assert [m["key"] for m in materials] == ["k1"]
     assert [t["asset_path"] for t in textures] == ["/Game/Textures/a_bc"]
 
@@ -394,3 +394,140 @@ def test_check_imports_compares_the_effective_two_sided_and_the_master_folder(sc
     assert problems_for(parent_path=want_parent, override=None)  # no override and a one-sided master: mismatch
     assert problems_for(parent_path=want_parent, override=None, parent_two_sided=True) == []
     assert any("wrong parent" in problem for problem in problems_for(parent_path="/Game/Other/M_Chernarus_Opaque", override=True))
+
+
+# ---- step 3: meshes ----------------------------------------------------------------------
+
+MESH_SLOTS = ["k1", None, "k2"]
+
+
+def plan_meshes():
+    return [
+        {"model": "dz\\a\\house.p3d", "fbx": "fbx/dz/a/house.fbx", "asset_path": "/Game/Meshes/dz/a/house", "slots": MESH_SLOTS},
+        {"model": "dz\\a\\rock.p3d", "fbx": "fbx/dz/a/rock.fbx", "asset_path": "/Game/Meshes/dz/a/rock", "slots": ["k2"]},
+    ]
+
+
+KEYS = {"k1": "/Game/Materials/Instances/MI_a", "k2": "/Game/Materials/Instances/MI_b"}
+
+
+def write_fbx(root, entries=None):
+    for entry in entries or plan_meshes():
+        target = root / entry["fbx"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"fbx")
+
+
+class FakeMesh(FakeAsset):
+    def __init__(self, path, slot_count):
+        super().__init__(path, properties={"static_materials": [object()] * slot_count})
+        self.assigned = {}
+        self.extent = SimpleNamespace(x=100.0, y=50.0, z=300.0)
+
+    def set_material(self, index, material):
+        self.assigned[index] = material
+
+    def get_material(self, index):
+        return self.assigned.get(index)
+
+    def get_bounds(self):
+        return SimpleNamespace(box_extent=self.extent)
+
+
+def mesh_world(world, monkeypatch, script, slot_counts, existing=()):
+    fake = world(existing=["/Game/Materials/Instances/MI_a", "/Game/Materials/Instances/MI_b", *existing])
+    tools = script["unreal"].AssetToolsHelpers.get_asset_tools()
+    original = tools.import_asset_tasks
+
+    def import_meshes(tasks):
+        for task in tasks:
+            path = task.props["destination_path"] + "/" + task.props["destination_name"]
+            fake.calls.append(("import", path))
+            fake.assets[path] = FakeMesh(path, slot_counts[path])
+
+    monkeypatch.setattr(tools, "import_asset_tasks", import_meshes)
+    monkeypatch.setattr(script["unreal"], "FbxImportUI", lambda: FakeAsset("ui", properties={
+        "static_mesh_import_data": FakeAsset("data")}), raising=False)
+    return fake, original
+
+
+COUNTS = {"/Game/Meshes/dz/a/house": 3, "/Game/Meshes/dz/a/rock": 1}
+
+
+def test_mesh_import_options_skip_materials_and_textures(script, world):
+    world()
+    script["unreal"].FbxImportUI = lambda: FakeAsset("ui", properties={"static_mesh_import_data": FakeAsset("data")})
+    ui = script["mesh_import_options"]()
+    assert ui.props["import_mesh"] is True and ui.props["import_as_skeletal"] is False
+    assert ui.props["import_materials"] is False and ui.props["import_textures"] is False
+    assert ui.props["static_mesh_import_data"].props["combine_meshes"] is True
+
+
+def test_import_meshes_assigns_slots_by_index_and_keeps_null_slots(script, world, monkeypatch, tmp_path):
+    write_fbx(tmp_path)
+    fake, _ = mesh_world(world, monkeypatch, script, COUNTS)
+    imported, skipped, assigned, problems = script["import_meshes"](plan_meshes(), tmp_path, KEYS, replace=False)
+    assert (imported, skipped, assigned, problems) == (2, 0, 3, [])
+    house = fake.assets["/Game/Meshes/dz/a/house"]
+    assert house.assigned == {0: fake.assets[KEYS["k1"]], 2: fake.assets[KEYS["k2"]]}  # slot 1 is null: untouched
+    assert ("save", "/Game/Meshes/dz/a/house") in fake.calls
+
+
+def test_import_meshes_skips_existing_without_replace_and_reimports_with_it(script, world, monkeypatch, tmp_path):
+    write_fbx(tmp_path)
+    fake, _ = mesh_world(world, monkeypatch, script, COUNTS, existing=["/Game/Meshes/dz/a/rock"])
+    assert script["import_meshes"](plan_meshes(), tmp_path, KEYS, replace=False)[:2] == (1, 1)
+    fake, _ = mesh_world(world, monkeypatch, script, COUNTS, existing=["/Game/Meshes/dz/a/rock"])
+    assert script["import_meshes"](plan_meshes(), tmp_path, KEYS, replace=True)[:2] == (2, 0)
+    assert not fake.verbs("delete")
+
+
+def test_import_meshes_reports_missing_fbx_and_a_slot_count_mismatch(script, world, monkeypatch, tmp_path):
+    write_fbx(tmp_path, plan_meshes()[:1])  # the rock has no FBX
+    fake, _ = mesh_world(world, monkeypatch, script, {**COUNTS, "/Game/Meshes/dz/a/house": 2})
+    imported, _, assigned, problems = script["import_meshes"](plan_meshes(), tmp_path, KEYS, replace=False)
+    assert imported == 1 and assigned == 0  # the house imports but is left unassigned
+    assert any("missing FBX" in p for p in problems) and any("2 material slots, the plan 3" in p for p in problems)
+    assert fake.assets["/Game/Meshes/dz/a/house"].assigned == {}
+
+
+def test_import_meshes_reports_a_material_that_is_not_imported(script, world, monkeypatch, tmp_path):
+    write_fbx(tmp_path, plan_meshes()[1:])
+    fake, _ = mesh_world(world, monkeypatch, script, COUNTS)
+    problems = script["import_meshes"](plan_meshes()[1:], tmp_path, {"k2": "/Game/Materials/Instances/MI_missing"}, False)[3]
+    assert any("is not imported" in p for p in problems)
+
+
+def test_check_meshes_catches_wrong_material_empty_box_and_slot_count(script, world, monkeypatch, tmp_path):
+    write_fbx(tmp_path)
+    fake, _ = mesh_world(world, monkeypatch, script, COUNTS)
+    script["import_meshes"](plan_meshes(), tmp_path, KEYS, replace=False)
+    assert script["check_meshes"](plan_meshes(), KEYS) == []
+    house = fake.assets["/Game/Meshes/dz/a/house"]
+    house.assigned[2] = fake.assets[KEYS["k1"]]
+    house.extent = SimpleNamespace(x=0.0, y=0.0, z=0.0)
+    problems = script["check_meshes"](plan_meshes(), KEYS)
+    assert any("does not read back" in p for p in problems) and any("empty bounding box" in p for p in problems)
+    fake.assets["/Game/Meshes/dz/a/rock"].set_editor_property("static_materials", [])
+    assert any("wrong number of material slots" in p for p in script["check_meshes"](plan_meshes(), KEYS))
+
+
+def test_select_plan_with_meshes_takes_only_the_materials_they_use(script):
+    plan = plan_dict()
+    plan["meshes"] = [{"asset_path": "/Game/Meshes/x", "fbx": "f.fbx", "slots": ["k2", None]},
+                      {"asset_path": "/Game/Meshes/y", "fbx": "g.fbx", "slots": ["k1"]}]
+    textures, materials, meshes = script["select_plan"](plan, 1, with_meshes=True)
+    assert [m["asset_path"] for m in meshes] == ["/Game/Meshes/x"]
+    assert [m["key"] for m in materials] == ["k2"] and [t["asset_path"] for t in textures] == ["/Game/Textures/b_n"]
+    assert len(script["select_plan"](plan, None, with_meshes=True)[2]) == 2
+    assert script["material_paths_of"](plan) == {"k1": "/Game/Materials/Instances/MI_a", "k2": "/Game/Materials/Instances/MI_b"}
+
+
+def test_dry_run_checks_fbx_files_and_plan_keys(script, world, tmp_path):
+    fake = world(existing=MASTER_PATHS)
+    write_pngs(tmp_path)
+    write_fbx(tmp_path, plan_meshes()[:1])
+    problems = script["dry_run_report"](PLAN_TEXTURES, plan_materials(), tmp_path, "/Game/Materials/Masters", False,
+                                        plan_meshes(), tmp_path, {"k1": "x"})
+    assert any("missing FBX" in p for p in problems) and any("slot material k2 is not in the plan" in p for p in problems)
+    assert not fake.verbs("import", "create", "delete", "save")
