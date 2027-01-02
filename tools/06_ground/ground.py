@@ -943,16 +943,14 @@ def _build_mask_outputs(
         _check_full_mosaic(
             checked_output_path(out_dir, filenames[0]), full_size, "RGBA"
         )
-        # Pillow's BOX resampler filters each channel independently.  In
-        # particular, alpha is not used to premultiply the colour channels.
         half_size = full_size // 2
-        half = mosaic.resize((half_size, half_size), Image.Resampling.BOX)
+        half = _box_resize_rgba_channels(mosaic, half_size)
     finally:
         mosaic.close()
     try:
         _atomic_save_image(half, out_dir, filenames[1])
         quarter_size = full_size // 4
-        quarter = half.resize((quarter_size, quarter_size), Image.Resampling.BOX)
+        quarter = _box_resize_rgba_channels(half, quarter_size)
     finally:
         half.close()
     try:
@@ -964,6 +962,27 @@ def _build_mask_outputs(
         _output_entry(out_dir, filenames[1], half_size),
         _output_entry(out_dir, filenames[2], quarter_size),
     ]
+
+
+def _box_resize_rgba_channels(image: Image.Image, size: int) -> Image.Image:
+    """Box-downscale an RGBA image one channel at a time.
+
+    ``Image.resize`` on an RGBA image premultiplies the colour by the alpha first, which would change
+    the mask's R, G and B wherever alpha is below 255. The mask channels are unrelated weights, so each
+    one is resized on its own as a plain greyscale image.
+    """
+
+    resized = []
+    for channel in image.split():
+        try:
+            resized.append(channel.resize((size, size), Image.Resampling.BOX))
+        finally:
+            channel.close()
+    try:
+        return Image.merge("RGBA", resized)
+    finally:
+        for channel in resized:
+            channel.close()
 
 
 def _report(
