@@ -78,6 +78,7 @@ def write_shards(folder, shards):
     ("DZ\\Plants\\Tree\\T_PiceaAbies_3f.p3d", "/Game/Meshes/dz/plants/tree/t_piceaabies_3f"),
     ("dz/rocks/rock_1.p3d", "/Game/Meshes/dz/rocks/rock_1"),
     ("\\dz\\water\\a-b_c.p3d", "/Game/Meshes/dz/water/a-b_c"),
+    ("dz\\structures\\roads\\parts\\asf1_1 1000.p3d", "/Game/Meshes/dz/structures/roads/parts/asf1_1_1000"),
 ])
 def test_mesh_asset_path(script, model, expected):
     assert script["mesh_asset_path"](model) == expected
@@ -87,7 +88,8 @@ def test_mesh_asset_path_uses_the_given_root(script):
     assert script["mesh_asset_path"]("dz\\a\\b.p3d", "/Game/Other/") == "/Game/Other/dz/a/b"
 
 
-@pytest.mark.parametrize("model", ["dz\\a b\\c.p3d", "dz\\a\\c!.p3d", "dz\\\\c.p3d", "", "dz\\a.b\\c.p3d"])
+@pytest.mark.parametrize("model", ["dz\\a\\c!.p3d", "dz\\\\c.p3d", "", "dz\\a.b\\c.p3d",
+                                   "dz\\caf\u00e9\\m.p3d", "dz\\a\u00b2\\m.p3d"])
 def test_mesh_asset_path_rejects_names_unreal_cannot_hold(script, model):
     assert script["mesh_asset_path"](model) is None
 
@@ -208,6 +210,8 @@ def test_parse_args_defaults_and_flags(script):
     (["a", "--only"], "needs a value"),
     (["a", "--only", "1-2"], "needs RR_CC"),
     (["a", "--only", "x_y"], "needs RR_CC"),
+    (["a", "--only", "1_2"], "needs RR_CC"),
+    (["a", "--only", "\u00b2\u00b2_01"], "needs RR_CC"),
 ])
 def test_parse_args_errors(script, argv, message):
     with pytest.raises(SystemExit, match=message):
@@ -243,14 +247,14 @@ def test_dry_run_reports_models_with_and_without_assets(tmp_path):
     logs = run_main(fake_unreal({"/Game/Meshes/dz/a/x"}), [str(tmp_path), "--dry-run"])
     text = "\n".join(logs)
     assert "1 shards, 3 objects, 2 distinct models (dry run)" in text
-    assert "1 models have an asset, 1 use the placeholder, 0 records are not proper rotations" in text
+    assert "1 models have an asset, 1 use the placeholder, 0 records cannot be placed" in text
     assert logs[-1].endswith("RESULT PASS (dry run)")
 
 
 def test_dry_run_fails_on_an_improper_rotation(tmp_path):
     write_shards(tmp_path, [(0, 0, [obj(1, "dz\\a.p3d"), obj(2, "dz\\a.p3d", [-1, 0, 0, 0, 1, 0, 0, 0, 1])])])
     fake = fake_unreal()
-    with pytest.raises(SystemExit, match="1 records are not proper rotations"):
+    with pytest.raises(SystemExit, match="1 records cannot be placed"):
         run_main(fake, [str(tmp_path), "--dry-run"])
     assert fake.logs[-1].endswith("RESULT FAIL (dry run)")
 
@@ -269,3 +273,87 @@ def test_without_the_engine_the_script_refuses_to_run(tmp_path):
     namespace = load_script(None)
     with pytest.raises(SystemExit, match="needs the Unreal editor"):
         namespace["main"]([str(tmp_path), "--dry-run"])
+
+
+# ------------------------------------------------- record checks, asset groups
+@pytest.mark.parametrize("change, message", [
+    ({"position": [1.0, 2.0]}, "position must hold 3 numbers"),
+    ({"scale": [1.0, 1.0, 1.0, 1.0]}, "scale must hold 3 numbers"),
+    ({"orientation_ue5": [1, 0, 0]}, "orientation_ue5 must hold 9 numbers"),
+    ({"position": [1.0, math.nan, 0.0]}, "not a finite number"),
+    ({"scale": [1.0, math.inf, 1.0]}, "not a finite number"),
+    ({"scale": ["1", 1.0, 1.0]}, "not a finite number"),
+    ({"orientation_ue5": [2, 0, 0, 0, 1, 0, 0, 0, 1]}, "not a proper rotation"),
+])
+def test_record_problem(script, change, message):
+    record = {**obj(1, "dz\\a.p3d"), **change}
+    assert message in script["record_problem"](record)
+
+
+def test_a_good_record_has_no_problem(script):
+    assert script["record_problem"](obj(1, "dz\\a.p3d")) is None
+
+
+def test_record_problem_survives_missing_fields(script):
+    assert script["record_problem"]({"id": 1}) == "position must hold 3 numbers"
+
+
+def test_spellings_of_one_model_share_one_asset_group(script):
+    objects = [obj(1, "DZ\\A\\B.p3d"), obj(2, "dz/a/b"), obj(3, "dz\\a\\c.p3d"), obj(4, "dz\\bad!name.p3d")]
+    groups = script["asset_groups"](objects, "/Game/Meshes")
+    assert [(path, len(members)) for path, _, members in groups] == [
+        ("/Game/Meshes/dz/a/b", 2), ("/Game/Meshes/dz/a/c", 1), (None, 1)]
+    assert sorted(groups[0][1]) == ["dz/a/b", "dz\\a\\b.p3d"]
+
+
+def test_models_without_a_valid_path_stay_separate(script):
+    groups = script["asset_groups"]([obj(1, "dz\\x!y.p3d"), obj(2, "dz\\z!w.p3d")], "/Game/Meshes")
+    assert [path for path, _, _ in groups] == [None, None]
+
+
+# A mirror (here Y, scale -1) is stored in one instance matrix. The engine hands it
+# back as a negative scale on X with flipped X and Y axes. Both describe the same
+# basis, so both must pass, and the scaled axes are what the check compares.
+def test_basis_problems_accept_a_mirror_the_engine_reports_differently(script):
+    record = obj(1, "m", scale=(1.0, -1.0, 1.0))
+    as_recorded = (((1, 0, 0), (0, 1, 0), (0, 0, 1)), (1.0, -1.0, 1.0))
+    as_flipped = (((-1, 0, 0), (0, -1, 0), (0, 0, 1)), (-1.0, 1.0, 1.0))
+    assert script["basis_problems"](*as_recorded, record) == []
+    assert script["basis_problems"](*as_flipped, record) == []
+
+
+def test_basis_problems_catch_a_mirror_that_was_lost(script):
+    record = obj(1, "m", scale=(1.0, -1.0, 1.0))
+    assert len(script["basis_problems"](((1, 0, 0), (0, 1, 0), (0, 0, 1)), (1.0, 1.0, 1.0), record)) == 1
+
+
+def test_basis_problems_catch_a_wrong_axis_and_a_wrong_scale(script):
+    record = obj(1, "m", scale=(2.0, 1.0, 1.0))
+    assert script["basis_problems"](((1, 0, 0), (0, 1, 0), (0, 0, 1)), (2.0, 1.0, 1.0), record) == []
+    assert len(script["basis_problems"](((0, 1, 0), (1, 0, 0), (0, 0, 1)), (2.0, 1.0, 1.0), record)) == 2
+    assert len(script["basis_problems"](((1, 0, 0), (0, 1, 0), (0, 0, 1)), (1.0, 1.0, 1.0), record)) == 1
+
+
+def test_duplicate_shard_cells_in_the_index_are_refused(script, tmp_path):
+    write_shards(tmp_path, [(1, 2, [obj(1, "m")]), (1, 3, [obj(2, "m")])])
+    path = tmp_path / "shards_index.json"
+    index = json.loads(path.read_text(encoding="utf-8"))
+    index["shards"][1]["col"] = 2
+    path.write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(SystemExit, match="twice"):
+        script["load_index"](tmp_path)
+
+
+def test_a_space_becomes_an_underscore_and_is_not_a_collision_by_itself(script):
+    assert script["asset_collisions"](["dz\\a\\b 1.p3d", "dz\\a\\b 2.p3d", "DZ/A/B 1"]) == {}
+
+
+def test_two_different_models_on_one_asset_path_are_reported(script):
+    found = script["asset_collisions"](["dz\\a\\b 1.p3d", "dz\\a\\b_1.p3d"])
+    assert found == {"/Game/Meshes/dz/a/b_1": ["dz/a/b 1", "dz/a/b_1"]}
+
+
+def test_main_refuses_colliding_models(tmp_path):
+    write_shards(tmp_path, [(0, 0, [obj(1, "dz\\a\\b 1.p3d"), obj(2, "dz\\a\\b_1.p3d")])])
+    with pytest.raises(SystemExit, match="share an asset path"):
+        run_main(fake_unreal(), [str(tmp_path), "--dry-run"])

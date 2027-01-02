@@ -34,10 +34,13 @@ Options:
     --save-level PATH   save the level as this asset, for example /Game/Maps/Sandbox_1km
     --dry-run           read and check everything, spawn nothing
 
-Every placed record is compared with what the engine reports for it (position,
-the three local axes, scale); any difference, or any record that is not a proper
-rotation, ends the run with an error. The last log line is `RESULT PASS` or
-`RESULT FAIL`.
+Every record is checked before it is placed (three finite vectors of the right
+length, a proper rotation); a bad one is rejected and counted. After placing, up
+to SAMPLES_PER_SHARD instances per shard (fixed seed) are read back from the
+engine and compared with their record (position, the scaled local axes). Any
+difference or rejected record ends the run with an error, and the level is saved
+only when the run passed. The last log line is `RESULT PASS` or `RESULT FAIL`;
+a dry run appends " (dry run)".
 """
 
 import json
@@ -76,14 +79,28 @@ def shard_label(row, col):
     return "Shard_%02d_%02d" % (row, col)
 
 
+def canonical_model(model):
+    """The model path in one spelling: lower case, `/`, no `.p3d`, no outer slashes."""
+    name = model.replace("\\", "/").strip("/").lower()
+    return name[: -len(".p3d")] if name.endswith(".p3d") else name
+
+
+def asset_collisions(models, mesh_root=DEFAULT_MESH_ROOT):
+    """{asset path: [canonical models]} for paths that two different models share."""
+    by_path = {}
+    for model in models:
+        path = mesh_asset_path(model, mesh_root)
+        if path is not None:
+            by_path.setdefault(path, set()).add(canonical_model(model))
+    return {path: sorted(names) for path, names in by_path.items() if len(names) > 1}
+
+
 def mesh_asset_path(model, mesh_root=DEFAULT_MESH_ROOT):
     """Package path of the asset for a model path, or None if it has no valid name."""
-    name = model.replace("\\", "/").strip("/").lower()
-    if name.endswith(".p3d"):
-        name = name[: -len(".p3d")]
+    name = canonical_model(model).replace(" ", "_")  # Unreal asset names cannot hold spaces
     parts = name.split("/")
     for part in parts:
-        if not part or not all(ch.isalnum() or ch in "_-" for ch in part):
+        if not part or not all((ch.isascii() and ch.isalnum()) or ch in "_-" for ch in part):
             return None
     return mesh_root.rstrip("/") + "/" + "/".join(parts)
 
@@ -102,6 +119,9 @@ def load_index(shard_dir):
     entries = index["shards"]
     if len(entries) != index["shard_count"]:
         raise SystemExit("index lists %d shards but says shard_count %d" % (len(entries), index["shard_count"]))
+    cells = [(entry["row"], entry["col"]) for entry in entries]
+    if len(cells) != len(set(cells)):
+        raise SystemExit("index lists the same shard (row, col) twice")
     if sum(entry["object_count"] for entry in entries) != index["objects_out"]:
         raise SystemExit("shard object counts do not add up to objects_out")
     return index
@@ -159,6 +179,53 @@ def is_proper_rotation(axes, tolerance=1e-3):
     return abs(dot(x, cross) - 1.0) <= tolerance
 
 
+def record_problem(obj):
+    """Why a placement record cannot be placed, or None when it can."""
+    for name, length in (("position", 3), ("orientation_ue5", 9), ("scale", 3)):
+        value = obj.get(name)
+        if not isinstance(value, (list, tuple)) or len(value) != length:
+            return "%s must hold %d numbers" % (name, length)
+        if not all(isinstance(c, (int, float)) and math.isfinite(c) for c in value):
+            return "%s holds a value that is not a finite number" % name
+    if not is_proper_rotation(axes_of(obj)):
+        return "not a proper rotation"
+    return None
+
+
+def asset_groups(objects, mesh_root):
+    """[(asset path or None, [model spellings], objects)], first-seen order.
+
+    Spellings of one model that lead to the same asset (`\\` against `/`, with
+    or without `.p3d`) are merged so one mesh is never added twice.
+    """
+    groups = {}
+    for model, members in group_by_model(objects).items():
+        path = mesh_asset_path(model, mesh_root)
+        key = path if path is not None else "\0" + model
+        entry = groups.setdefault(key, (path, [], []))
+        entry[1].append(model)
+        entry[2].extend(members)
+    return list(groups.values())
+
+
+def basis_problems(axes, scale, obj):
+    """Compare the scaled local axes (axis * scale) with the record.
+
+    Instances are stored as one matrix, so a mirror can come back as a negative
+    scale on another axis with a flipped axis: the scaled axes are the same.
+    `axes` and `scale` are what the engine reports.
+    """
+    problems = []
+    for name, got_axis, got_scale, want_axis, want_scale in zip(
+        "XYZ", axes, scale, axes_of(obj), obj["scale"]
+    ):
+        got = [c * got_scale for c in got_axis]
+        want = [c * want_scale for c in want_axis]
+        if not all(close(a, b, AXIS_TOLERANCE * max(1.0, abs(want_scale))) for a, b in zip(got, want)):
+            problems.append("scaled axis %s (%.5f %.5f %.5f) != (%.5f %.5f %.5f)" % ((name,) + tuple(got) + tuple(want)))
+    return problems
+
+
 def shard_center(entry):
     bounds = entry["bounds_ue_cm"]
     return (
@@ -202,7 +269,7 @@ def parse_args(argv):
                          "[--new-map] [--replace] [--save-level P] [--dry-run]")
     for value in options["only"]:
         parts = value.split("_")
-        if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        if len(parts) != 2 or not all(len(p) == 2 and p.isascii() and p.isdigit() for p in parts):
             raise SystemExit("--only needs RR_CC, for example 05_13; got %r" % value)
     return options
 
@@ -220,15 +287,16 @@ def open_blank_map():
 
 
 def existing_shard_actors():
-    return {
-        actor.get_actor_label(): actor
-        for actor in unreal.EditorLevelLibrary.get_all_level_actors()
-        if isinstance(actor, unreal.ChernarusShardActor)
-    }
+    """{label: [actors]}; a level can hold more than one actor with a label."""
+    found = {}
+    for actor in unreal.EditorLevelLibrary.get_all_level_actors():
+        if isinstance(actor, unreal.ChernarusShardActor):
+            found.setdefault(actor.get_actor_label(), []).append(actor)
+    return found
 
 
-def load_mesh(path, cache, counters):
-    """(mesh, is_placeholder) for an asset path; the placeholder if it does not exist."""
+def load_mesh(path, cache):
+    """The static mesh at an asset path, or None if there is none."""
     if path in cache:
         return cache[path]
     mesh = None
@@ -257,19 +325,20 @@ def close(a, b, tolerance):
 
 def check_instance(actor, mesh, index, obj):
     """Compare instance `index` of `mesh` with the record; returns a list of problems."""
+    if not 0 <= index < actor.get_instance_count_for_mesh(mesh):
+        return ["instance %d does not exist" % index]
     transform = actor.get_instance_world_transform(mesh, index)
     problems = []
     location = transform.translation
     for name, got, want in zip("xyz", (location.x, location.y, location.z), obj["position"]):
         if not close(got, want, POSITION_TOLERANCE_CM):
             problems.append("position %s %.3f != %.3f" % (name, got, want))
-    for name, unit, want in zip("XYZ", ((1, 0, 0), (0, 1, 0), (0, 0, 1)), axes_of(obj)):
-        got = transform.transform_direction(unreal.Vector(*unit))
-        if not all(close(a, b, AXIS_TOLERANCE) for a, b in zip((got.x, got.y, got.z), want)):
-            problems.append("axis %s (%.5f %.5f %.5f) != (%.5f %.5f %.5f)" % ((name, got.x, got.y, got.z) + tuple(want)))
+    axes = []
+    for unit in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+        direction = transform.transform_direction(unreal.Vector(*unit))
+        axes.append((direction.x, direction.y, direction.z))
     scale = transform.scale3d
-    if not all(close(a, b, SCALE_TOLERANCE * max(1.0, abs(b))) for a, b in zip((scale.x, scale.y, scale.z), obj["scale"])):
-        problems.append("scale (%.5f %.5f %.5f) != %s" % (scale.x, scale.y, scale.z, obj["scale"]))
+    problems.extend(basis_problems(axes, (scale.x, scale.y, scale.z), obj))
     return problems
 
 
@@ -286,35 +355,41 @@ def assemble_shard(entry, shard, options, placeholder, cache, stats, rng):
 
     failures = []
     placed = 0
-    placeholder_added = 0
     checked = []  # (mesh, instance index, record) candidates
-    for model, objects in group_by_model(shard["objects"]).items():
-        bad = [o for o in objects if not is_proper_rotation(axes_of(o))]
-        good = [o for o in objects if is_proper_rotation(axes_of(o))]
-        stats["rejected"] += len(bad)
-        failures.extend("%s: %s is not a proper rotation" % (label, o["id"]) for o in bad)
-        path = mesh_asset_path(model, options["mesh_root"])
-        mesh = load_mesh(path, cache, stats)
-        if mesh is None:
-            mesh = placeholder
-            stats["placeholder_objects"] += len(good)
-            stats["placeholder_models"].add(model)
-        else:
-            stats["real_objects"] += len(good)
-            stats["real_models"].add(model)
+    placeholder_items = []  # (model spelling, good records), added in one call below
+
+    def add(mesh, label_for_log, good):
+        nonlocal placed
+        first = actor.get_instance_count_for_mesh(mesh)
+        added = actor.add_placements(mesh, [make_placement(o) for o in good])
+        placed += added
+        if added != len(good):
+            failures.append("%s: %s: %d of %d placements added" % (label, label_for_log, added, len(good)))
+            return
+        checked.extend((mesh, first + i, o) for i, o in enumerate(good))
+
+    for path, models, objects in asset_groups(shard["objects"], options["mesh_root"]):
+        problems = [(o, record_problem(o)) for o in objects]
+        good = [o for o, why in problems if why is None]
+        for o, why in problems:
+            if why is not None:
+                stats["rejected"] += 1
+                failures.append("%s: %s: %s" % (label, o.get("id"), why))
         if not good:
             continue
-        added = actor.add_placements(mesh, [make_placement(o) for o in good])
-        if added != len(good):
-            failures.append("%s: %s: %d of %d placements added" % (label, model, added, len(good)))
-        placed += added
-        # Instances of one mesh are numbered in the order they were added. The
-        # placeholder component holds the runs of many models one after another,
-        # so a model's instances start where the previous run ended.
-        first = placeholder_added if mesh is placeholder else 0
-        checked.extend((mesh, first + i, o) for i, o in enumerate(good))
-        if mesh is placeholder:
-            placeholder_added += added
+        mesh = load_mesh(path, cache)
+        if mesh is None:
+            stats["placeholder_objects"] += len(good)
+            stats["placeholder_models"].update(models)
+            placeholder_items.append((models[0], good))
+            continue
+        stats["real_objects"] += len(good)
+        stats["real_models"].update(models)
+        add(mesh, models[0], good)
+    if placeholder_items:
+        # One call: every call would rebuild the component's cluster tree.
+        add(placeholder, "%d models on the placeholder" % len(placeholder_items),
+            [o for _, good in placeholder_items for o in good])
 
     if actor.instance_count != placed:
         failures.append("%s: actor reports %d instances, %d were added" % (label, actor.instance_count, placed))
@@ -335,6 +410,10 @@ def main(argv):
     shards = [(entry, load_shard(shard_dir, entry)) for entry in entries]
     total = sum(len(s["objects"]) for _, s in shards)
     models = {o["type"].lower() for _, s in shards for o in s["objects"]}
+    collisions = asset_collisions(models, options["mesh_root"])
+    if collisions:
+        raise SystemExit("models share an asset path: %s" % "; ".join(
+            "%s <- %s" % (path, ", ".join(names)) for path, names in sorted(collisions.items())[:5]))
     log("%d shards, %d objects, %d distinct models%s"
         % (len(shards), total, len(models), " (dry run)" if options["dry_run"] else ""))
 
@@ -351,13 +430,13 @@ def main(argv):
     stats = {"rejected": 0, "samples": 0, "real_objects": 0, "placeholder_objects": 0,
              "real_models": set(), "placeholder_models": set()}
     if options["dry_run"]:
-        real = sum(1 for m in models if load_mesh(mesh_asset_path(m, options["mesh_root"]), cache, stats) is not None)
-        bad = sum(1 for _, s in shards for o in s["objects"] if not is_proper_rotation(axes_of(o)))
-        log("dry run: %d models have an asset, %d use the placeholder, %d records are not proper rotations"
+        real = sum(1 for m in models if load_mesh(mesh_asset_path(m, options["mesh_root"]), cache) is not None)
+        bad = sum(1 for _, s in shards for o in s["objects"] if record_problem(o) is not None)
+        log("dry run: %d models have an asset, %d use the placeholder, %d records cannot be placed"
             % (real, len(models) - real, bad))
         log("RESULT %s (dry run)" % ("PASS" if bad == 0 else "FAIL"))
         if bad:
-            raise SystemExit("%d records are not proper rotations" % bad)
+            raise SystemExit("%d records cannot be placed" % bad)
         return
 
     existing = existing_shard_actors()
@@ -366,8 +445,9 @@ def main(argv):
         if label in existing:
             if not options["replace"]:
                 raise SystemExit("%s already exists in the level; use --replace" % label)
-            existing[label].destroy_actor()
-            log("replaced %s" % label)
+            for old in existing[label]:
+                old.destroy_actor()
+            log("replaced %s (%d actors)" % (label, len(existing[label])))
 
     rng = random.Random(0)
     failures = []
@@ -384,7 +464,9 @@ def main(argv):
         % (placed, total, stats["real_objects"], len(stats["real_models"]), stats["placeholder_objects"],
            len(stats["placeholder_models"]), stats["rejected"], stats["samples"]))
 
-    if options["save_level"]:
+    if options["save_level"] and failures:
+        log("not saving %s: the run has failures" % options["save_level"])
+    elif options["save_level"]:
         world = unreal.EditorLevelLibrary.get_editor_world()
         if not unreal.EditorLoadingAndSavingUtils.save_map(world, options["save_level"]):
             failures.append("could not save the level as %s" % options["save_level"])

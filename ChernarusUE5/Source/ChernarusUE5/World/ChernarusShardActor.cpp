@@ -50,6 +50,10 @@ void AChernarusShardActor::SetShard(const int32 Row, const int32 Col)
 
 UHierarchicalInstancedStaticMeshComponent* AChernarusShardActor::FindComponentForMesh(const UStaticMesh* Mesh) const
 {
+	if (!Mesh)
+	{
+		return nullptr;
+	}
 	TInlineComponentArray<UHierarchicalInstancedStaticMeshComponent*> Components(this);
 	for (UHierarchicalInstancedStaticMeshComponent* Component : Components)
 	{
