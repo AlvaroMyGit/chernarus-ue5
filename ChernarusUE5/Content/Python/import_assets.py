@@ -15,9 +15,12 @@ will use (`--masters`, the default when no plan is given).
 
 Step 2 executes the textures and materials of the `import_plan.json` that slice A5 writes
 (`--plan FILE --png-root DIR`): imports every PNG the plan names with its sRGB and
-compression settings, and creates one material instance per plan material, with the
+compression settings, and creates one material instance per plan material (with `--replace` the
+existing textures and instances are updated in place, never deleted, so what references them
+keeps working), with the
 texture or constant of each role. `--limit N` takes the first N materials and only the
-textures they use (sandbox first). A read-back of 25 textures and 25 instances ends the
+textures they use (sandbox first). `--dry-run` checks the plan, the PNG files and the masters and
+reports what would be imported, created or replaced, and writes nothing. A read-back of 25 textures and 25 instances ends the
 run with `RESULT PASS` or `RESULT FAIL`.
 
 Step 3 (later) imports the FBX meshes and assigns their material slots by index.
@@ -91,7 +94,7 @@ def log(message):
 
 def parse_args(argv):
     options = {"master_root": DEFAULT_MASTER_ROOT, "masters": None, "replace": False,
-               "plan": None, "png_root": None, "limit": None}
+               "plan": None, "png_root": None, "limit": None, "dry_run": False}
     args = list(argv)
 
     def value(name):
@@ -103,6 +106,8 @@ def parse_args(argv):
         arg = args.pop(0)
         if arg == "--replace":
             options["replace"] = True
+        elif arg == "--dry-run":
+            options["dry_run"] = True
         elif arg == "--masters":
             options["masters"] = True
         elif arg == "--no-masters":
@@ -123,7 +128,7 @@ def parse_args(argv):
                 raise SystemExit("--limit must be at least 1")
         else:
             raise SystemExit("unknown argument %s\nusage: import_assets.py [--masters|--no-masters] "
-                             "[--master-root PATH] [--plan FILE --png-root DIR [--limit N]] [--replace]" % arg)
+                             "[--master-root PATH] [--plan FILE --png-root DIR [--limit N] [--dry-run]] [--replace]" % arg)
     root = options["master_root"]
     if not root.startswith("/Game/") or root.endswith("/") or " " in root:
         raise SystemExit("--master-root must be a /Game/... folder without spaces or a trailing slash")
@@ -131,6 +136,10 @@ def parse_args(argv):
         raise SystemExit("--plan and --png-root go together")
     if options["limit"] is not None and options["plan"] is None:
         raise SystemExit("--limit only applies with --plan")
+    if options["dry_run"] and options["plan"] is None:
+        raise SystemExit("--dry-run only applies with --plan")
+    if options["dry_run"] and options["masters"]:
+        raise SystemExit("--dry-run cannot build the masters; leave out --masters")
     if options["masters"] is None:  # the masters are step 1: the default only when no plan is given
         options["masters"] = options["plan"] is None
     return options
@@ -383,11 +392,11 @@ def import_textures(textures, png_root, replace):
         if not source.is_file():
             problems.append("missing PNG %s" % entry["png"])
             continue
-        if library.does_asset_exist(path):
-            if not replace:
-                skipped += 1
-                continue
-            library.delete_asset(path)
+        if library.does_asset_exist(path) and not replace:
+            skipped += 1
+            continue
+        # with --replace the task overwrites the existing texture in place (replace_existing);
+        # deleting it first would fail, or break, while material instances still use it
         todo.append((entry, source))
 
     imported = 0
@@ -442,6 +451,14 @@ def set_role(instance, role, value, problems, key):
         mel.set_material_instance_scalar_parameter_value(instance, use_name, 0.0)
 
 
+def reset_instance(instance):
+    """Drop every parameter override and the two-sided override of an existing instance."""
+    unreal.MaterialEditingLibrary.clear_all_material_instance_parameters(instance)
+    overrides = instance.get_editor_property("base_property_overrides")
+    overrides.set_editor_property("override_two_sided", False)
+    instance.set_editor_property("base_property_overrides", overrides)
+
+
 def create_instances(materials, master_root, replace):
     """One MaterialInstanceConstant per plan material. Returns (created, skipped, problems)."""
     library = unreal.EditorAssetLibrary
@@ -455,14 +472,18 @@ def create_instances(materials, master_root, replace):
     created = skipped = 0
     for index, plan_material in enumerate(materials):
         path = plan_material["asset_path"]
-        if library.does_asset_exist(path):
-            if not replace:
-                skipped += 1
-                continue
-            library.delete_asset(path)
-        folder, name = split_asset_path(path)
-        instance = tools.create_asset(name, folder, unreal.MaterialInstanceConstant,
-                                      unreal.MaterialInstanceConstantFactoryNew())
+        exists = library.does_asset_exist(path)
+        if exists and not replace:
+            skipped += 1
+            continue
+        if exists:  # update in place: meshes reference the instance, so it must not be deleted
+            instance = unreal.load_asset(path)
+            if instance is not None:
+                reset_instance(instance)
+        else:
+            folder, name = split_asset_path(path)
+            instance = tools.create_asset(name, folder, unreal.MaterialInstanceConstant,
+                                          unreal.MaterialInstanceConstantFactoryNew())
         if instance is None:
             problems.append("could not create %s" % path)
             continue
@@ -505,8 +526,9 @@ def check_imports(textures, materials, master_root):
             problems.append("instance %s is missing" % path)
             continue
         parent = instance.get_editor_property("parent")
-        if parent is None or parent.get_name() != plan_material["master"]:
-            problems.append("%s: wrong parent" % path)
+        want_parent = "%s/%s" % (master_root, plan_material["master"])
+        if parent is None or parent.get_path_name().split(".")[0] != want_parent:
+            problems.append("%s: wrong parent (want %s)" % (path, want_parent))
         for role, (texture_name, const_name, use_name) in ROLE_PARAMETERS.items():
             value = plan_material.get(role) or {}
             if "texture" in value:
@@ -521,10 +543,38 @@ def check_imports(textures, materials, master_root):
                     problems.append("%s: %s does not read back" % (path, const_name))
                 if mel.get_material_instance_scalar_parameter_value(instance, use_name) != 0.0:
                     problems.append("%s: %s is not 0" % (path, use_name))
-        if bool(instance.get_editor_property("base_property_overrides").get_editor_property("override_two_sided")):
-            if bool(instance.get_editor_property("base_property_overrides").get_editor_property("two_sided")) \
-                    != bool(plan_material["two_sided"]):
-                problems.append("%s: two sided override differs from the plan" % path)
+        overrides = instance.get_editor_property("base_property_overrides")
+        if overrides.get_editor_property("override_two_sided"):
+            effective = bool(overrides.get_editor_property("two_sided"))
+        else:
+            effective = bool(parent.get_editor_property("two_sided")) if parent is not None else None
+        if effective != bool(plan_material["two_sided"]):
+            problems.append("%s: two sided is %s, the plan says %s" % (path, effective, bool(plan_material["two_sided"])))
+    return problems
+
+
+def dry_run_report(textures, materials, png_root, master_root, replace):
+    """Check the plan against the project and say what a real run would do. Writes nothing."""
+    library = unreal.EditorAssetLibrary
+    problems = []
+    counts = {"new_textures": 0, "old_textures": 0, "new_instances": 0, "old_instances": 0}
+    for entry in textures:
+        if not (Path(png_root) / entry["png"]).is_file():
+            problems.append("missing PNG %s" % entry["png"])
+        elif library.does_asset_exist(entry["asset_path"]):
+            counts["old_textures"] += 1
+        else:
+            counts["new_textures"] += 1
+    for name, _, _ in MASTERS:
+        if unreal.load_asset("%s/%s" % (master_root, name)) is None:
+            problems.append("master %s/%s does not exist; run with --masters first" % (master_root, name))
+    for plan_material in materials:
+        counts["old_instances" if library.does_asset_exist(plan_material["asset_path"]) else "new_instances"] += 1
+    what = "would be replaced in place" if replace else "would be skipped"
+    log("dry run: %d textures to import, %d already there (%s)"
+        % (counts["new_textures"], counts["old_textures"], what))
+    log("dry run: %d material instances to create, %d already there (%s)"
+        % (counts["new_instances"], counts["old_instances"], what))
     return problems
 
 
@@ -543,10 +593,19 @@ def main(argv):
         textures, materials = select_plan(plan, options["limit"])
         log("plan: %d textures, %d materials (of %d and %d)"
             % (len(textures), len(materials), len(plan["textures"]), len(plan["materials"])))
+        if options["dry_run"]:
+            problems = dry_run_report(textures, materials, options["png_root"], options["master_root"],
+                                      options["replace"])
+            for problem in problems:
+                log("PROBLEM " + problem)
+            log("RESULT PASS" if not problems and passed else "RESULT FAIL")
+            if problems or not passed:
+                raise SystemExit("import_assets dry run found problems; see the log above")
+            return
         imported, skipped, problems = import_textures(textures, options["png_root"], options["replace"])
         log("textures: %d imported, %d already there" % (imported, skipped))
         created, skipped_m, more = create_instances(materials, options["master_root"], options["replace"])
-        log("material instances: %d created, %d already there" % (created, skipped_m))
+        log("material instances: %d created or updated, %d already there" % (created, skipped_m))
         problems += more + check_imports(textures, materials, options["master_root"])
         for problem in problems:
             log("PROBLEM " + problem)
