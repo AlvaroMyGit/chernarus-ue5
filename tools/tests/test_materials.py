@@ -18,6 +18,7 @@ import materials_cli
 import pack_maps
 import paa_convert
 import texture_index
+import material_common
 from material_common import source_png_path, validate_json_schema
 from pack_maps import MappingDocument, SurveyEntry, SurveyStage
 from pack_maps import decode_normal, pack_base_color, pack_orm
@@ -1304,3 +1305,54 @@ def test_a_constant_slot_keeps_the_shader_alpha_when_it_is_not_the_base_colour()
     assert plan.choices["base_color"].source_slot is False
     material = pack_maps._material_entry(plan, {})
     assert material.alpha == "cutout" and material.two_sided is True
+
+
+def test_safe_output_path_holds_while_a_file_is_being_written_and_replaced(tmp_path):
+    """A parallel convert job writes and replaces files next to the ones other jobs check.
+
+    On Windows `Path.resolve()` of a file in that state used to fail the containment check
+    ("output path escapes the output directory") for a path that is fine."""
+    import threading
+
+    relative = "source_png/dz/x/data/a_smdi.png"
+    folder = tmp_path / "source_png" / "dz" / "x" / "data"
+    folder.mkdir(parents=True)
+    failures: list[str] = []
+    done = threading.Event()
+
+    def checker():
+        while not done.is_set():
+            try:
+                material_common.safe_output_path(tmp_path, relative)
+            except Exception as error:  # noqa: BLE001
+                failures.append(repr(error))
+
+    threads = [threading.Thread(target=checker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for _ in range(600):
+        target = folder / "a_smdi.png"
+        target.write_bytes(b"x" * 64)
+        try:
+            target.replace(folder / "b.png")
+            (folder / "b.png").unlink()
+        except OSError:
+            pass
+    done.set()
+    for thread in threads:
+        thread.join()
+    assert failures == []
+
+
+def test_safe_output_path_still_refuses_an_escape_and_a_symlinked_file(tmp_path):
+    with pytest.raises(ValueError):
+        material_common.safe_output_path(tmp_path, "../outside.png")
+    folder = tmp_path / "source_png"
+    folder.mkdir()
+    link = folder / "link.png"
+    try:
+        link.symlink_to(tmp_path.parent / "elsewhere.png")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available here")
+    with pytest.raises(ValueError):
+        material_common.safe_output_path(tmp_path, "source_png/link.png")

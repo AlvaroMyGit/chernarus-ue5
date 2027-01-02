@@ -344,8 +344,12 @@ def safe_output_path(out_dir: Path, relative: str) -> Path:
         raise ValueError("output path has a symlinked parent")
     out_root = lexical_absolute(out_dir).resolve()
     path = out_dir.joinpath(*parts)
+    # Resolve the folder, not the file: on Windows resolving a file that another process is
+    # creating, replacing or deleting at that moment (a parallel convert job, or the converter
+    # writing it) can return a different spelling and fail the check for a path that is fine.
+    # A symlinked file is refused by the check below.
     try:
-        path.resolve().relative_to(out_root)
+        path.parent.resolve().relative_to(out_root)
     except ValueError as error:
         raise ValueError("output path escapes the output directory") from error
     if path.is_symlink():
