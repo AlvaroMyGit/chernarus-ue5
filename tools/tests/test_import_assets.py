@@ -433,8 +433,10 @@ def write_fbx(root, entries=None):
 
 
 class FakeMesh(FakeAsset):
-    def __init__(self, path, slot_count):
-        super().__init__(path, properties={"static_materials": [object()] * slot_count})
+    def __init__(self, path, slot_count, names=None):
+        names = names or [" slot_%d" % index for index in range(slot_count)]
+        super().__init__(path, properties={
+            "static_materials": [SimpleNamespace(material_slot_name=name) for name in names]})
         self.assigned = {}
         self.extent = SimpleNamespace(x=100.0, y=50.0, z=300.0)
 
@@ -523,7 +525,7 @@ def test_check_meshes_catches_wrong_material_empty_box_and_slot_count(script, wo
     problems = script["check_meshes"](plan_meshes(), KEYS)
     assert any("does not read back" in p for p in problems) and any("empty bounding box" in p for p in problems)
     fake.assets["/Game/Meshes/dz/a/rock"].set_editor_property("static_materials", [])
-    assert any("wrong number of material slots" in p for p in script["check_meshes"](plan_meshes(), KEYS))
+    assert any("the mesh has 0 material slots" in p for p in script["check_meshes"](plan_meshes(), KEYS))
 
 
 def test_select_plan_with_meshes_takes_only_the_materials_they_use(script):
@@ -599,3 +601,71 @@ def test_main_with_fbx_root_runs_the_three_steps_and_the_dry_run_writes_nothing(
     house = fake.assets["/Game/Meshes/dz/a/house"]
     assert set(house.assigned) == {0, 2}
     assert ("import", "/Game/Textures/a_bc") in fake.calls and ("create", "/Game/Materials/Instances/MI_a") in fake.calls
+
+
+# ---- slots lined up with the manifest (Blender leaves a "no material" slot out of the FBX) ------
+
+NO_MAT = "P3D: no material.036"
+RAW = [NO_MAT, "P3D:  :: roof.rvmat", "P3D: wall_co.paa :: wall.rvmat"]
+
+
+def test_align_slots_cases(script):
+    align = script["align_slots"]
+    assert align(RAW, [" roof_rvmat", " wall_rvmat"]) == [None, 0, 1]  # the no-material slot was dropped
+    assert align(RAW, [" no material_036", " roof_rvmat", " wall_rvmat"]) == [0, 1, 2]  # it is there
+    assert align(RAW, [" roof_rvmat"]) is None  # a real slot is missing
+    assert align(RAW, [" roof_rvmat", " wall_rvmat", " extra_rvmat"]) is None  # an extra slot
+    assert align(RAW[1:], [" no material_036", " roof_rvmat", " wall_rvmat"]) is None  # unexpected no-material slot
+    assert align([NO_MAT, NO_MAT, RAW[1]], [" no material_036", " roof_rvmat"]) == [0, None, 1]
+    assert align([], []) == []
+    assert script["is_no_material"](NO_MAT) and not script["is_no_material"](RAW[1])
+
+
+def test_assign_slots_skips_a_dropped_no_material_slot(script, world):
+    fake = world(existing=list(KEYS.values()))
+    mesh = FakeMesh("/Game/Meshes/x", 2, names=[" roof_rvmat", " wall_rvmat"])
+    problems = []
+    assigned = script["assign_slots"](mesh, [None, "k1", "k2"], KEYS, problems, "/Game/Meshes/x", RAW)
+    assert assigned == 2 and problems == []
+    assert mesh.assigned == {0: fake.assets[KEYS["k1"]], 1: fake.assets[KEYS["k2"]]}
+
+
+def test_assign_slots_with_the_no_material_slot_present_and_an_unmatched_slot(script, world):
+    fake = world(existing=list(KEYS.values()))
+    raw = [NO_MAT, "P3D: gone_co.paa :: gone.rvmat", "P3D: wall_co.paa :: wall.rvmat"]
+    mesh = FakeMesh("/Game/Meshes/x", 3, names=[" no material_036", " gone_rvmat", " wall_rvmat"])
+    problems = []
+    script["assign_slots"](mesh, [None, None, "k2"], KEYS, problems, "/Game/Meshes/x", raw)
+    assert problems == [] and mesh.assigned == {2: fake.assets[KEYS["k2"]]}  # the unmatched slot keeps its default
+
+
+def test_assign_slots_refuses_what_does_not_line_up(script, world):
+    world(existing=list(KEYS.values()))
+    mesh = FakeMesh("/Game/Meshes/x", 1, names=[" roof_rvmat"])
+    problems = []
+    assert script["assign_slots"](mesh, [None, "k1", "k2"], KEYS, problems, "/Game/Meshes/x", RAW) == 0
+    assert any("do not line up" in p for p in problems) and mesh.assigned == {}
+    problems = []
+    script["assign_slots"](mesh, ["k1"], KEYS, problems, "/Game/Meshes/x", RAW)  # manifest and plan disagree
+    assert any("the manifest has 3 slots, the plan 1" in p for p in problems)
+
+
+def test_check_meshes_uses_the_alignment(script, world, monkeypatch, tmp_path):
+    fake = world(existing=list(KEYS.values()))
+    mesh = FakeMesh("/Game/Meshes/dz/a/house", 2, names=[" roof_rvmat", " wall_rvmat"])
+    fake.assets[mesh.path] = mesh
+    entry = {"model": "dz\\a\\house.p3d", "fbx": "f", "asset_path": mesh.path, "slots": [None, "k1", "k2"]}
+    raw = {"dz/a/house.p3d": RAW}
+    script["assign_slots"](mesh, entry["slots"], KEYS, [], mesh.path, RAW)
+    assert script["check_meshes"]([entry], KEYS, raw) == []
+    mesh.assigned[1] = fake.assets[KEYS["k1"]]  # the wrong material on the second mesh slot
+    assert any("does not read back" in p for p in script["check_meshes"]([entry], KEYS, raw))
+
+
+def test_load_raw_slots_reads_the_manifest_next_to_the_fbx(script, tmp_path):
+    import json
+
+    assert script["load_raw_slots"](tmp_path) == {}
+    (tmp_path / "models_manifest.json").write_text(json.dumps(
+        {"models": [{"model": "dz\\A\\House.p3d", "material_slots": RAW}]}), encoding="utf-8")
+    assert script["load_raw_slots"](tmp_path) == {"dz/a/house.p3d": RAW}
