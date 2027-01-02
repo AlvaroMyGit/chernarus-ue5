@@ -69,7 +69,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 |---|---|---|---|---|
 | A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | mirrored objects, scale axis order, 480 m placement shards with an index. Described in `docs/briefs/A1-placements-hardening.md` | done (PR 12) |
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | the five loot economy XML files to validated JSON, and `verify-instances`, which checks loot positions against the placed objects. Brief: `docs/briefs/A2-cle-parsers.md` | done (PR 14, PR 15) |
-| A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`; brief still to write | todo |
+| A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`. Brief: `docs/briefs/A3-blender-convert.md`. Geometry only, textures and materials are A4 | wip |
 
 ### Track B: Claude
 
@@ -79,7 +79,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | B1 | Mesh-axis contract | `claude/mesh-axis-contract` | `docs/contracts/mesh_axes.md`: p3d to FBX axis and scale settings that match `transform.py`. Measured on one asset, confirmed with a placed firestation in B2 | done |
 | B2 | Landscape import and landmark check | `claude/landscape-import` | `ChernarusUE5Editor` module (`UChernarusLandscapeLibrary`), `Content/Python/import_landscape.py` (exact readback of all 64,009 vertices, collision cross-check), `Content/Python/verify_landmark.py` (firestation placed, bounds match to 0.00 cm), matrix convention pinned in `docs/contracts/mesh_axes.md` | done (PR 13) |
 | B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | done |
-| B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | todo (A1 and B2 done) |
+| B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | wip (A1 and B2 done) |
 | B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | blocked on A2 (in review) |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
@@ -93,7 +93,7 @@ Replication and anything multi-module stays with Claude.
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
 | C1 | Review PR 13 (B2) | none, read-only | independent review of the Landscape import; 8 findings, all confirmed and fixed. The build and re-run on Windows belong to B2 | done |
-| C2 | Repository safeguards | `agy/repo-safeguards` | the repository items under "To do" below; brief still to write | todo |
+| C2 | Repository safeguards | `agy/repo-safeguards` | the repository items under "To do" below. Brief: `docs/briefs/C2-repo-safeguards.md` | wip |
 
 Antigravity also reviews every later Claude PR. Those reviews need no branch.
 
@@ -169,7 +169,7 @@ install or update.
 | `dayz-wrp-reader` clone | ready, in `external/dayz-wrp-reader` beside the repo folder (pass `--reader-path`) |
 | DayZ Server files | `raw_data/cle/chernarusplus/` holds the five files the A2 parser reads: `db/types.xml`, `cfglimitsdefinition.xml`, `cfglimitsdefinitionuser.xml`, `mapgroupproto.xml`, `mapgrouppos.xml`. All are identical to the server install. It also holds files the parser does not read (`cfgeconomycore.xml`, `cfgspawnabletypes.xml`, and a flat copy of `types.xml`) |
 | DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert, and BankRev (`Bin\PboUtils`, the unpacker the route uses). No P: drive mounted yet. Object Builder cannot open the game's binarized (ODOL) models; the Blender add-on route from B3 can (`docs/spikes/p3d-route.md`) |
-| Python pipeline and tests | ready (`uv`); 87 tests pass |
+| Python pipeline and tests | ready (`uv`); 190 tests pass, 3 skipped |
 | `vibe` and `agy` CLIs | ready, signed in (each answered a one-word prompt). `vibe` is on the PATH. `agy` is on the system PATH but not in every shell (a tool shell started earlier misses it); call `%LOCALAPPDATA%\agy\bin\agy.exe` by full path |
 | `gh` | logged in |
 | Server target build | confirmed not possible: UnrealBuildTool reports "Server targets are not currently supported from this engine distribution". The repo has no Server target file either. Use a PIE dedicated server |
