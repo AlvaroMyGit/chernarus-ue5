@@ -23,3 +23,10 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+# The tool folders (01_extract, 04_cle_parser, ...) are not importable packages,
+# so each module and test puts its folder on sys.path before importing. That is
+# deliberate, and it is the only reason for E402 here.
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E402"]
+"0[0-9]_*/**" = ["E402"]

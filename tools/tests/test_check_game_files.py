@@ -55,6 +55,20 @@ def run_git(cwd: Path, *args: str) -> str:
     return result.stdout
 
 
+def filesystem_ignores_case(directory: Path) -> bool:
+    """True where `A` and `a` are the same file (Windows, default macOS).
+
+    There, a test cannot create two files that differ only in letter case, and
+    the checker reports a path the way the disk spells it.
+    """
+    probe = directory / "CaseProbe"
+    probe.write_bytes(b"")
+    try:
+        return (directory / "caseprobe").exists()
+    finally:
+        probe.unlink()
+
+
 def init_repo(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     run_git(path, "init")
@@ -150,7 +164,7 @@ def test_rule_2_forbidden_dirs_and_gitkeep(tmp_path):
     assert result.returncode == 1
     assert "REFUSED raw_data/x.json (" in result.stdout
     assert "REFUSED a/b/staging/y.png (" in result.stdout
-    assert "REFUSED RAW_DATA/upper.txt (" in result.stdout
+    assert "REFUSED raw_data/upper.txt (" in result.stdout.replace("RAW_DATA", "raw_data")
     assert ".gitkeep" not in result.stdout
 
     file_named_raw = init_repo(tmp_path / "repo_file")
@@ -192,7 +206,8 @@ def test_rule_3_xml_and_allowlist_rules(tmp_path):
     )
     assert result.returncode == 1
     assert "REFUSED docs/blocked.xml (" in result.stdout
-    assert "REFUSED docs/ALLOWED.xml (" in result.stdout
+    if not filesystem_ignores_case(tmp_path):
+        assert "REFUSED docs/ALLOWED.xml (" in result.stdout
     assert "REFUSED docs/listed.p3d (" in result.stdout
     assert "REFUSED raw_data/listed.xml (" in result.stdout
     assert "docs/allowed.xml" not in result.stdout
