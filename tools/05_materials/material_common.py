@@ -353,6 +353,10 @@ def safe_output_path(out_dir: Path, relative: str) -> Path:
     """
 
     parts = relative_parts(relative, "output path")
+    if any(":" in part for part in parts):
+        # `relative_parts` refuses a drive only at the start of a part; a colon later in a name
+        # is an NTFS alternate data stream ("a.png:stream") on Windows.
+        raise ValueError("output path contains a colon")
     if symlink_ancestor(out_dir) is not None:
         raise ValueError("output path has a symlinked parent")
     current = Path(out_dir)

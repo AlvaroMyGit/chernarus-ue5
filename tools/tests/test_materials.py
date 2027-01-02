@@ -1421,3 +1421,25 @@ def test_safe_output_path_refuses_a_deeper_symlinked_parent(tmp_path):
         pytest.skip("symlinks are not available here")
     with pytest.raises(ValueError, match="symlinked parent"):
         material_common.safe_output_path(out_dir, "source_png/dz/x/a.png")
+
+
+def test_safe_output_path_refuses_a_colon_after_the_first_character(tmp_path):
+    with pytest.raises(ValueError, match="colon"):
+        material_common.safe_output_path(tmp_path, "source_png/a.png:stream")
+    with pytest.raises(ValueError, match="colon"):
+        material_common.safe_output_path(tmp_path, "source_png/xy:z/a.png")
+
+
+def test_safe_output_path_refuses_a_junction_inside_the_output_folder(tmp_path, monkeypatch):
+    """Windows junctions are not symlinks for is_symlink(); they are found with os.path.isjunction."""
+    folder = tmp_path / "source_png" / "dz"
+    folder.mkdir(parents=True)
+    real_isjunction = getattr(os.path, "isjunction", lambda _path: False)
+    monkeypatch.setattr(
+        os.path, "isjunction", lambda path: Path(path) == folder or real_isjunction(path), raising=False
+    )
+    with pytest.raises(ValueError, match="symlinked parent"):
+        material_common.safe_output_path(tmp_path, "source_png/dz/a.png")
+    monkeypatch.setattr(os.path, "isjunction", lambda path: Path(path).name == "a.png", raising=False)
+    with pytest.raises(ValueError, match="must not be a symlink"):
+        material_common.safe_output_path(tmp_path, "source_png/dz/a.png")
