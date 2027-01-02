@@ -4,6 +4,14 @@ This directory contains the offline A4 material pipeline. It reads the A3
 `models_manifest.json`, uses the A3 `UnpackedResolver`, and never imports Unreal
 or writes into the repository's raw/staging data directories by default.
 
+## Before the first run
+
+Most model textures are not in the per-area archives. Unpack these into the same folder as the
+other archives (BankRev, as for slice A3) before running `survey`: `structures_data.pbo`,
+`structures_data_bliss.pbo` and `data_bliss.pbo`. About 30 shared environment, destruct and detail
+textures live in `data.pbo`; until that is unpacked they are reported as failed (about 1% of the
+Cherno tile) and their materials fall back to the mapping's `missing` colours.
+
 ## Commands
 
 Run from `tools/` with the project Python environment:
