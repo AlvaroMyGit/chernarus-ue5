@@ -383,3 +383,55 @@ Owned files are the same as round 1 and 2. Do not touch anything else, and do no
 
 Unpack the remaining archives, rerun survey, convert and the A5 plan on the Cherno tile
 and report how many of the 383 slots are covered.
+
+# Round 4: generated colours with alpha (`ca`)
+
+Round 3 is merged. Measured on the Cherno tile with round 3 in place: 153 of 1,937 mesh
+slots still have no material entry. They split into two groups, and this round is the
+first one only.
+
+| Group | Slots | Cause | Who |
+|---|---|---|---|
+| Generated colour with alpha, e.g. `#(argb,8,8,3)color(0,0,0,0.135,ca)` | 56 | `_slot_constant` in `texture_index.py` only accepts the `co` kind, so the survey reports "generated slot colour is not a decodable CO colour" and the slot gets no record. These are glass (`glass_i_damage`, `glass_i_destruct`, `glass_frontlights`) and lights (`sedan_02_lights`, `truck_01_taillights`) | Mistral, this round |
+| A named slot texture that is not in the unpacked archives (20 textures: vehicle, greenhouse) | 97 | the archives are not unpacked | Claude (no code change) |
+
+The Blender duplicate suffix (`.001`, `.002`, ...) is **not** the problem: `parse_slot_name`
+already strips it. Do not change that.
+
+## 1. Decode `ca` generated colours
+
+- `_procedural_colour` already returns `(kind, colour)`. Accept the kind `ca` as well as
+  `co`, for the `color(r,g,b,a,kind)` form only (keep every other procedural form
+  undecodable). The colour keeps its alpha as given, for example
+  `color(0,0,0,0.135,ca)` is `[0.0, 0.0, 0.0, 0.135]`. `co` behaviour does not change.
+- The survey then treats such a slot like any generated colour: it is a `slot_only` record
+  when the rvmat is missing, `default.rvmat` or empty (round 3), and otherwise it is a
+  constant-keyed material `const:r,g,b,a|<rvmat>` like the `co` ones (round 2). The
+  "not a decodable CO colour" issue is no longer reported for `ca`; it still is for any
+  other kind or form. Rename the message to "generated slot colour is not a decodable
+  colour" (the text is only a note, no test may depend on the old wording outside
+  `test_materials.py`).
+- Alpha mode of a constant: if the constant's alpha is below 1.0, the material is `blend`
+  (`two_sided` false) and the `base_color` constant keeps the alpha. An alpha of 1.0 stays
+  `opaque`. This already holds for round 3's constant blend; make sure a constant-keyed
+  material with an rvmat (round 2 path) gets the same rule.
+- Schemas and `materials.json` version do not change.
+
+## 2. Acceptance checks (synthetic, in `test_materials.py`)
+
+1. `color(0,0,0,0.135,ca)` decodes to `[0.0, 0.0, 0.0, 0.135]`; `color(1,1,1,0.0300,ca)`
+   to `[1.0, 1.0, 1.0, 0.03]`; `color(0.25,0.25,0.25,0.25,ca)` likewise; a kind other than
+   `co` and `ca` (for example `sm`) is still not decodable and is still reported.
+2. A `ca` slot with a missing rvmat becomes a `slot_only` constant record, key
+   `const:0.0,0.0,0.0,0.135|-`, alpha mode `blend`.
+3. A `ca` slot with an existing rvmat becomes a constant-keyed material
+   `const:0.0,0.0,0.0,0.135|<rvmat>` with alpha mode `blend`, and merges with another slot
+   of the same colour and rvmat.
+4. A `co` constant with alpha 1.0 stays `opaque`; with alpha below 1.0 it is `blend`.
+5. `slot_issues` no longer lists a decodable `ca` slot, and still lists an undecodable one.
+6. Round 1, 2 and 3 tests keep passing.
+
+## After this round (Claude)
+
+Unpack the vehicle and greenhouse archives, rerun survey, convert and the A5 plan on the
+Cherno tile and report how many of the 153 slots are covered.
