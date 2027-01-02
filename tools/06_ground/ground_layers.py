@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+from types import SimpleNamespace
 import subprocess
 import sys
 import tempfile
@@ -274,6 +275,19 @@ def _transform_from_values(stage: Stage) -> Tiling:
     return Tiling(aside=_vector(aside), up=_vector(up), pos=_vector(pos))
 
 
+def _transform_from_texgen(parsed: ParsedRvmat, stage: Stage) -> Tiling:
+    """Tiling of a stage from the material's ``TexGen<n>`` class its ``texGen`` number points to.
+
+    In the decoded ground materials the uvTransform is not inside the stage: the stage only carries
+    ``texGen = n`` and the transform is in the top-level class ``TexGen<n>``.
+    """
+
+    texgen = parsed.values.get(f"TexGen{stage.tex_gen}")
+    if not isinstance(texgen, dict):
+        raise ValueError("stage has no TexGen class")
+    return _transform_from_values(SimpleNamespace(values=texgen))  # type: ignore[arg-type]
+
+
 def _transform_from_text(text: str, index: int) -> Tiling:
     """Fallback for a decoded uvTransform block unknown to the generic parser."""
 
@@ -324,6 +338,11 @@ def _pair_from_stages(parsed: ParsedRvmat, text: str, position: int) -> Pair:
         raise ValueError("layer stage texture path is missing")
     transforms: list[Tiling] = []
     for stage in (normal, colour):
+        try:
+            transforms.append(_transform_from_texgen(parsed, stage))
+            continue
+        except ValueError:
+            pass
         try:
             transforms.append(_transform_from_values(stage))
         except ValueError:

@@ -240,3 +240,31 @@ def test_layers_dry_run_writes_nothing(tmp_path, monkeypatch):
     assert report["dry_run"] is True
     assert len(report["commands"]) == 1
     assert not out.exists()
+
+
+def test_tiling_is_read_from_the_texgen_class_a_stage_points_to():
+    # In the decoded ground materials the uvTransform is not inside the stage: the stage carries
+    # texGen = n and the transform is in the top-level class TexGen<n> (invented numbers here).
+    text = textwrap.dedent(
+        r'''
+        PixelShaderID="Synthetic";
+        class Stage0 { texture=""; texGen=3; };
+        class Stage1 { texture=""; texGen=4; };
+        class Stage2 { texture=""; texGen=0; };
+        class Stage3 { texture="a\x_nopx.paa"; texGen=1; };
+        class Stage4 { texture="a\x_ca.paa"; texGen=2; };
+        class TexGen1 {
+            uvSource="tex";
+            class uvTransform { aside={7, 0, 0}; up={0, 7, 0}; dir={0, 0, 7}; pos={0, 0, 0}; };
+        };
+        class TexGen2 {
+            uvSource="tex";
+            class uvTransform { aside={7, 0, 0}; up={0, 7, 0}; dir={0, 0, 7}; pos={0, 0, 0}; };
+        };
+        '''
+    )
+    ids, pairs = ground_layers.parse_material_text("p_000-000_l01.rvmat", text)
+    assert ids[0] == "l01" and ids[1:] == [None, None, None, None]
+    assert pairs[0].tiling.aside == [7.0, 0.0, 0.0]
+    assert pairs[0].tiling.up == [0.0, 7.0, 0.0]
+    assert pairs[0].colour.endswith("x_ca.paa") and pairs[0].normal.endswith("x_nopx.paa")
