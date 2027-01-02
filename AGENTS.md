@@ -1,6 +1,6 @@
-# AGENTS.md — Project Chernarus UE5 (Mistral Vibe Edition)
+# AGENTS.md — Project Chernarus UE5
 
-> **Mistral Vibe Compatibility Note:** Mistral Vibe automatically loads `AGENTS.md` from the repository root (and any nested working directories) into context. Keep this file at the root of your repo alongside an optional `.vibe/config.toml` for project-level tool and approval policies.
+> **For every agent (Claude, Mistral Vibe, Antigravity):** this file holds the architecture and coding rules. Before changing anything, also read [`COLLABORATION.md`](COLLABORATION.md) (roles, branches, reviews, how each CLI behaves) and [`docs/WORKPLAN.md`](docs/WORKPLAN.md) (who owns which files). Those two are **not** loaded automatically.
 
 ## 1. Project Overview & Legal Guardrails
 
@@ -11,11 +11,13 @@ This repository contains the automated data-engineering pipeline and Unreal Engi
 
 ## 2. Directory & Architecture Layout
 
-Maintain strict separation between offline extraction/conversion tools, Mistral Vibe configurations, and the Unreal Engine project:
+Maintain strict separation between offline extraction/conversion tools, agent configuration, and the Unreal Engine project:
 
 ```
 /
-├── AGENTS.md                     # Auto-loaded by Mistral Vibe CLI & IDE integrations
+├── AGENTS.md                     # Architecture and coding rules, read by all agents
+├── COLLABORATION.md              # Roles, branches, reviews, handoffs
+├── docs/                         # WORKPLAN.md, briefs/, contracts/, spikes/
 ├── .vibe/                        # Project-level Mistral Vibe settings
 │   ├── config.toml               # Approval policies (e.g., default_approval_policy = "ask") & skills
 │   └── agents/                   # Optional TOML custom subagents (e.g., plan.toml, cpp_reviewer.toml)
@@ -109,22 +111,22 @@ Always verify coordinate transformations against known landmarks in our **$1\tex
    * Implement `USurvivalAttributeSet`: `Health`, `Blood`, `Shock`, `Water`, `Energy`, `BodyTemp`, `Wetness`, and `Stamina`.
    * Drive passive metabolic drain, bleeding stacks, hypothermia/hyperthermia, and medical recovery via periodic `UGameplayEffect` executions.
 
-## 6. Mistral Vibe Workflow, Model Routing & Verification Rules
+## 6. Agent Workflow, Model Routing & Verification Rules
 
-When running tasks via **Mistral Vibe CLI** (`vibe`) or Mistral Web/IDE Projects, adhere to these operational rules:
+Point 1 applies to Mistral only. Points 2 to 5 apply to every agent:
 
 1. **Mistral Model & Subagent Routing:**
    * **Architecture, Matrix Math & Complex C++ Replication (GAS / `FFastArraySerializer`):** Route to **Mistral Large** (or your custom `.vibe/agents/plan.toml` planning agent with `--approval-policy ask`) before editing multi-module C++ headers.
    * **Everyday Pipeline Work & Scripting:** Use **Mistral Medium / Devstral** (Vibe default) for Python CLI parsers, Blender batch scripts, and scoped single-component C++ implementations.
    * **Fast Triage & Schema Checks:** Delegate log inspection, regex checks, and JSON/XML schema validation to **Mistral Small** or lightweight TOML subagents (`agent_type = "subagent"` in `.vibe/agents/`).
 2. **Approval & Safety Guardrails:**
-   * Never execute destructive shell commands (`rm -rf`, overwriting `raw_data/`, or bulk deleting `staging/` caches) without explicit confirmation. Keep Vibe in `accept-edits` or `ask` mode—never `auto-approve` when running batch file operations.
+   * Never execute destructive shell commands (`rm -rf`, overwriting `raw_data/`, or bulk deleting `staging/` caches) without explicit confirmation. Keep Vibe in `accept-edits` or `ask` mode and Antigravity in `plan` or `accept-edits` mode. Claude may use any mode that still checks permissions. Never use `--auto-approve`, `--yolo` or `--dangerously-skip-permissions`.
    * Do not read or dump binary `.pbo`, `.wrp`, `.p3d`, or `.paa` payloads directly into the LLM context window; inspect only extracted headers, schemas, or small XML/JSON slices.
 3. **Sandbox First:**
    * Never run an untested conversion or UE5 Editor spawn script against the full $225\text{ km}^2$ manifest. Always pass `--sandbox` or `--bbox` to test on the `1km_sandbox` dataset first.
 4. **Multiplayer Verification:**
    * Any C++ gameplay feature (Inventory, Movement, GAS, Loot pickup) must account for Dedicated Server replication and be verifiable under `Net PktLag=100` without item duplication or rubber-banding.
 5. **Build & Test Commands:**
-   * Python tests & schema validation: `uv run pytest tools/tests/` (or `pytest tools/tests/`)
-   * Headless Blender conversion test: `blender --background --python tools/02_blender_convert/convert_batch.py -- --sandbox`
+   * Python tests & schema validation: `cd tools && uv run pytest`
+   * Headless Blender conversion test (the script arrives with slice A3): `blender --background --python tools/02_blender_convert/convert_batch.py -- --sandbox`
    * UE5 C++ compilation: Use UnrealBuildTool (`ChernarusUE5Editor Win64 Development`) and ensure zero warnings on new modules before generating Editor Python bindings.

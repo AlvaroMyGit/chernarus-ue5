@@ -1,10 +1,10 @@
-# Work plan: Claude + Mistral Vibe
+# Work plan: Claude, Mistral Vibe and Antigravity
 
 Operating rules live in [`COLLABORATION.md`](../COLLABORATION.md) (branches, PR
 tags, stacking, auto-fix). Architecture and conventions live in
 [`AGENTS.md`](../AGENTS.md). This file says **who builds what, in what order,
 and where the hand-offs are**. Update the status column in the PR that changes
-it. Last reviewed: 2026-12-31, `main` at `febd54c`.
+it. Last reviewed: 2027-01-01, `main` at `7f7d6b8`.
 
 ## Goal and milestones
 
@@ -23,16 +23,20 @@ starts first among the Claude slices.
 
 | Area | Owner | Others may |
 |---|---|---|
-| `tools/03_coord_transform/config.py` and the coordinate contract | Claude | request changes in a PR note |
-| `ChernarusUE5/**` (C++, `Content/Python`, config) | Claude | review only |
-| `docs/contracts/**` | Claude | review only |
+| `tools/03_coord_transform/**` and the coordinate contract | Claude | Antigravity reviews; request changes in a PR note |
+| `ChernarusUE5/**` (C++, `Content/Python`, config) | Claude | Antigravity reviews |
+| `docs/contracts/**`, `docs/briefs/**`, `docs/spikes/**` | Claude | Antigravity reviews |
+| `.github/**`, `.gitignore`, `tools/hooks/**` | Antigravity | Claude reviews |
+| `tools/checks/**` (checks that need the real files) | Claude | Antigravity reviews |
+| `.vibe/**` | Mistral | Claude reviews |
+| `AGENTS.md`, `COLLABORATION.md`, `README.md`, this file | Claude | Antigravity reviews; request changes in a PR note |
 | `tools/01_extract/**`, `tools/schemas/**` | Mistral | Claude reviews |
 | `tools/02_blender_convert/**`, `tools/04_cle_parser/**` | Mistral | Claude reviews |
 | `tools/tests/**` | author of the code under test | |
-| `pyproject.toml`, `uv.lock` | whoever adds the dependency | serialize; do not edit in parallel |
+| `tools/pyproject.toml`, `tools/uv.lock` | whoever adds the dependency | serialize; do not edit in parallel |
 
-Two agents never write the same file at the same time. If a slice needs a file
-owned by the other agent, put the request in the PR and let the owner make the
+No two agents write the same file at the same time. If a slice needs a file
+owned by another agent, put the request in the PR and let the owner make the
 change, or agree an exact one-function exception in the brief.
 
 ## Contracts (the hand-off boundaries)
@@ -95,22 +99,61 @@ Mistral may take a scoped, single-component piece of B6 (for example the pure
 grid-occupancy and rotation math with unit tests) once its header exists.
 Replication and anything multi-module stays with Claude.
 
+### Track C: Antigravity (reviews and repository tooling)
+
+| # | Slice | Branch | Scope | Status |
+|---|---|---|---|---|
+| C1 | Review PR 13 (B2) | none, read-only | independent review of the Landscape import; 8 findings, all confirmed and fixed. The build and re-run on Windows belong to B2 | done |
+| C2 | Repository safeguards | `agy/repo-safeguards` | the repository items under "To do" below; brief still to write | todo |
+
+Antigravity also reviews every later Claude PR. Those reviews need no branch.
+
+## To do (agreed, not started)
+
+Repository (slice C2):
+
+- [ ] CI check that fails when a game file is committed (`.pbo`, `.wrp`, `.p3d`,
+      `.paa`, `.rvmat`, game `.xml`). `.gitignore` only covers two folders.
+- [ ] The same check as a local pre-push hook. The repository is public, so CI
+      alone reports the problem after the file is already out. A hook does
+      nothing until it is enabled, so document the command and run it on both
+      machines. It can be skipped with `--no-verify`, so CI stays necessary.
+- [ ] `ruff` linting in CI.
+- [ ] Read-only `permissions` for the CI workflow.
+- [ ] One command that runs the parsers on the real files and compares the
+      counts with the brief. Local only; CI never sees game files. Claude writes
+      this one in `tools/checks/`, because it needs the data.
+
+GitHub settings (human):
+
+- [ ] Protect `main`: block deletion and force pushes, require a PR with 0
+      approvals, require the `pytest` check.
+- [ ] Turn on "Automatically delete head branches" and remove the merged ones.
+
+Two machines (human):
+
+- [ ] Check the Windows machine for unpushed commits, uncommitted files and
+      stashes before merging today's branches.
+
 ## Cadence
 
-1. Claude writes a **brief** per Mistral slice: branch, base SHA, owned files,
+1. Claude writes a **brief** per Mistral or Antigravity slice: branch, base SHA, owned files,
    inputs and expected counts, acceptance checks, and what not to touch.
-2. The human pastes the brief to Mistral. Mistral opens a `[Vibe]` PR with the
-   template filled in. It does not merge its own PR.
-3. Claude reviews the PR diff against the contract and runs the tests. Findings
-   go in the PR as comments. Mistral fixes on its own branch.
+2. Claude starts the agent from the command line in its own worktree (see
+   `COLLABORATION.md`), or the human pastes the brief. No agent merges its own
+   PR.
+3. The reviewer from the table in `COLLABORATION.md` reviews the diff. Claude
+   runs the tests and the real-data checks. The author fixes on its own branch.
 4. The human approves the merge. After a merge, the owner of the next slice
    fetches `main` before branching.
 5. After each merge, update the status column here in the next PR.
 
 Stop and ask the human when: counts differ from the brief by more than the
-stated tolerance, a contract needs to change, or both agents need the same file.
+stated tolerance, a contract needs to change, or two agents need the same file.
 
-## Environment (this machine)
+## Environment
+
+### Windows machine (UE5, Blender, DayZ Tools)
 
 | Item | State |
 |---|---|
@@ -119,12 +162,23 @@ stated tolerance, a contract needs to change, or both agents need the same file.
 | Blender 5.3.1 | ready |
 | `dayz-wrp-reader` clone | ready (outside the repo, pass `--reader-path`) |
 | DayZ Server files (`types.xml` etc.) | copied to `raw_data/cle/chernarusplus/` |
-| DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert. No P: drive mounted yet. Whether it can read the game's binarized (ODOL) models is unproven; B3 decides, with Mikero as the fallback |
+| DayZ Tools (Steam, `common\DayZ Tools`) | installed: Object Builder, Binarize, AddonBuilder, ImageToPAA, CfgConvert. No P: drive mounted yet. Object Builder cannot open the game's binarized (ODOL) models; the Blender add-on route from B3 can (`docs/spikes/p3d-route.md`) |
 | Server target build | not possible with the launcher engine; use PIE dedicated server |
+
+### Linux machine (no UE5, no Blender)
+
+| Item | State |
+|---|---|
+| Python pipeline and tests | ready |
+| `vibe` and `agy` CLIs | ready, signed in |
+| DayZ client (Steam) | ready; the `.pbo` files are uncompressed, so the WRP and the CLE XML can be copied out without DayZ Tools |
+| `dayz-wrp-reader` clone | ready (next to the repo) |
+| Editor builds, FBX import, PIE tests | not possible here; code written here stays unverified until it is built on Windows |
 
 ## Known open risks
 
-- `.p3d` is ODOL; the conversion route is unproven until B3.
+- The `.p3d` conversion route is proven on one model only (B3). Doing it in bulk
+  is slice A3.
 - Full-map Landscape size is undecided (2017 or 4033 vertices); not needed for
   the sandbox.
 - Grid-node sample alignment is unverified in the editor until B2.

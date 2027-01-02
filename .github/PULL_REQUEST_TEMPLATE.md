@@ -5,6 +5,7 @@
 ## Scope and ownership
 
 - **Agent / branch:**
+- **Reviewer (never the author):**
 - **Owned files and scope:**
 - **Base commit or PR:**
 - **Head SHA as of this handoff (the PR is the source of truth):**
