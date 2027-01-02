@@ -1281,3 +1281,26 @@ def test_rvmat_backed_co_constant_alpha_modes():
         assert material.alpha == expected
         # a translucent constant is one sided; an opaque one keeps what the shader plan says
         assert material.two_sided is (False if expected == "blend" else plan.two_sided)
+
+
+def test_a_constant_slot_keeps_the_shader_alpha_when_it_is_not_the_base_colour():
+    """Antigravity review of PR 34: the alpha override needs base_color to come from the slot."""
+    entry = SurveyEntry(
+        game_path="dz/test/near/wall.rvmat",
+        shader="Multi",
+        stages=[],
+        models=[MODEL],
+    )
+    mapping = MappingDocument.model_validate(
+        {
+            "schema_version": 1,
+            "shaders": {"Multi": {"base_color": None, "alpha": "cutout", "two_sided": True}},
+        }
+    )
+    procedural = "#(argb,8,8,3)color(0.25,0.25,0.25,0.25,ca)"
+    constant = texture_index._slot_constant(texture_index.parse_slot_name(f"P3D: {procedural} :: wall.rvmat"))
+    slot = texture_index.SurveySlot(constant=constant, slot_names=[f"P3D: {procedural} :: wall.rvmat"], models=[MODEL])
+    plan = pack_maps._plan_material(entry, mapping, slot)
+    assert plan.choices["base_color"].source_slot is False
+    material = pack_maps._material_entry(plan, {})
+    assert material.alpha == "cutout" and material.two_sided is True

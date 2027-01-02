@@ -762,7 +762,11 @@ def _material_entry(
     slot = plan.slot
     alpha = plan.alpha
     two_sided = plan.two_sided
-    if slot is not None and slot.constant is not None:
+    if (
+        slot is not None
+        and slot.constant is not None
+        and plan.choices["base_color"].source_slot  # only when the slot colour is the base colour
+    ):
         alpha = "blend" if slot.constant[3] < 1.0 else "opaque"
         if alpha == "blend":
             two_sided = False  # only a translucent constant is forced one sided
