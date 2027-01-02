@@ -22,6 +22,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FiniteFloat,
+    field_validator,
     model_validator,
 )
 
@@ -99,6 +100,14 @@ class ModelRow(_ReportModel):
     group: str = Field(min_length=1)
     status: str = Field(min_length=1)
     resolvable: Optional[bool] = None
+
+    @field_validator("group")
+    @classmethod
+    def _group_is_known(cls, value: str) -> str:
+        # Keep in step with the enum in tools/schemas/census.schema.json.
+        if value not in GROUPS:
+            raise ValueError(f"unknown model group: {value}")
+        return value
 
 
 class UnresolvedRow(_ReportModel):
@@ -439,6 +448,24 @@ def _load_statuses(path: Optional[Path]) -> dict[str, str]:
     return statuses
 
 
+def _unpacked_fingerprint(root: Path) -> list[list]:
+    """Fingerprint the archive headers (.txt) the resolver indexes.
+
+    Unpacking one more archive adds a header, so the cached report is no longer
+    reused. Files added inside an archive folder that already has a header are not
+    seen: rerun with --force after that.
+    """
+    root = Path(root).resolve()
+    rows = []
+    for path in root.rglob("*.txt"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        stat = path.stat()
+        rows.append([path.relative_to(root).as_posix(), stat.st_size, stat.st_mtime_ns])
+    rows.sort()
+    return rows
+
+
 def _make_resolver(path: Optional[Path]) -> Optional[UnpackedResolver]:
     if path is None:
         return None
@@ -577,6 +604,9 @@ def run_census(
         ),
         "unpacked_root": (
             str(unpacked_root.resolve()) if unpacked_root is not None else None
+        ),
+        "unpacked_headers": (
+            _unpacked_fingerprint(unpacked_root) if unpacked_root is not None else None
         ),
     }
     entry = cache.get(cache_key)
