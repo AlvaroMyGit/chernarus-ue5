@@ -82,7 +82,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | B3 | Phase 2 spike | `claude/p3d-spike` | one building through p3d, FBX, UE, plus one `.paa` to PNG; decides the A3 route. Result: route works (BankRev, Blender plus DayZ Object Builder add-on, ImageToPAA, CfgConvert), see `docs/spikes/p3d-route.md` | done |
 | B4 | World assembly | `claude/assemble-world` | `Content/Python/assemble_world.py` consuming A1 shards (HISM/PLA per cell) | done (PR 21). All nine Cherno shards, 700 real meshes from A3 plus 3 placeholders; 214 of 214 sampled instances match. Asset paths: `docs/contracts/ue_asset_paths.md` |
 | B5 | Loot subsystem | `claude/loot-subsystem` | `UChernarusLootWorldSubsystem`, DataTable for loot types, own loader for loot groups, proximity materialization | ready (A2 done) |
-| B6 | Full-map terrain | `claude/full-map-terrain` | whole-island Landscape (2048 samples at 7.5 m, -232 to +550 m) in a World Partition level with a simple height-tinted material. Needs a new height encoding (the current one clips above 512 m) and a full-map exporter | wip |
+| B4b | Full-map terrain | `claude/full-map-terrain` | whole-island Landscape (2048 samples at 7.5 m, -232 to +550 m) in a World Partition level with a simple height-tinted material. Needs a new height encoding (the current one clips above 512 m) and a full-map exporter | wip |
 | B6 | Inventory | `claude/inventory` | `UInventoryComponent` with `FFastArraySerializer`, grid occupancy | todo |
 | B7 | Movement and GAS | later | stances, leaning, survival attribute set | todo |
 
