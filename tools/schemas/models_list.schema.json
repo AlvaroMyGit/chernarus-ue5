@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chernarus-ue5.local/schemas/models_list.schema.json",
+  "title": "Distinct placement models",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "object_count", "model_count", "models"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "object_count": { "type": "integer", "minimum": 0 },
+    "model_count": { "type": "integer", "minimum": 0 },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "object_count"],
+        "properties": {
+          "model": { "type": "string", "minLength": 1 },
+          "object_count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  }
+}
