@@ -268,14 +268,10 @@ def _existing_shard_files(shard_dir: Path) -> set[str]:
     }
 
 
-def _group_of(model: str) -> str:
-    # Imported here: census pulls in the A3 code and needs its import paths set up.
-    from census import group_for_model
-
-    return group_for_model(model)
-
-
 def _checked_exclude_groups(groups: Optional[Sequence[str]]) -> tuple[str, ...]:
+    if not groups:
+        # No exclusion asked: do not import census (it sets up the A3 import paths).
+        return ()
     from census import GROUPS
 
     unknown = sorted(set(groups or ()) - set(GROUPS))
@@ -393,6 +389,9 @@ def _run_sharded_placements(
         objects_in = 0
         objects_out = 0
         objects_excluded = 0
+        if excluded:
+            # Imported here: census pulls in the A3 code and needs its import paths set up.
+            from census import group_for_model
         non_uniform_in = 0
         non_uniform_out = 0
         for obj in reader:
@@ -400,7 +399,7 @@ def _run_sharded_placements(
             non_uniform_in += int(_non_uniform(obj.scale))
             if bbox is not None and not in_bbox(obj.position, bbox):
                 continue
-            if excluded and _group_of(obj.type) in excluded:
+            if excluded and group_for_model(obj.type) in excluded:
                 objects_excluded += 1
                 continue
             ue_obj = _ue5_placement(obj)

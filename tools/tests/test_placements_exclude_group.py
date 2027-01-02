@@ -65,7 +65,7 @@ def test_excluding_vegetation_leaves_the_other_groups(raw_input, tmp_path):
 
 def test_two_groups_can_be_excluded_in_any_order(raw_input, tmp_path):
     shard_dir = tmp_path / "shards"
-    report = run_placements(raw_input, shard_dir=shard_dir, exclude_groups=["rocks", "vegetation"])
+    report = run_placements(raw_input, shard_dir=shard_dir, exclude_groups=["vegetation", "rocks", "vegetation"])
     assert report["exclude_groups"] == ["rocks", "vegetation"]
     assert _ids(shard_dir) == ["house", "road"]
 
@@ -82,6 +82,8 @@ def test_dry_run_reports_the_exclusion_and_writes_nothing(raw_input, tmp_path):
     shard_dir = tmp_path / "shards"
     report = run_placements(raw_input, shard_dir=shard_dir, dry_run=True, exclude_groups=["vegetation"])
     assert report["objects_out"] == 3
+    assert report["objects_excluded_by_group"] == 2
+    assert report["exclude_groups"] == ["vegetation"]
     assert not shard_dir.exists()
 
 
@@ -113,3 +115,25 @@ def test_the_command_line_option_reaches_the_pipeline(raw_input, tmp_path):
     assert args.exclude_group == ["vegetation", "rocks"]
     with pytest.raises(SystemExit):
         parser.parse_args(["placements", "--input", "x", "--shard-dir", "y", "--exclude-group", "trees"])
+
+
+def test_the_group_filter_applies_inside_a_bbox_only(raw_input, tmp_path):
+    shard_dir = tmp_path / "shards"
+    # The box holds tree1, tree2 and the house; the road and the rock are outside it.
+    report = run_placements(
+        raw_input, shard_dir=shard_dir, bbox=[0, 0, 35, 35], exclude_groups=["vegetation"]
+    )
+    assert report["objects_in"] == 5
+    assert report["objects_excluded_by_group"] == 2
+    assert report["objects_out"] == 1
+    assert _ids(shard_dir) == ["house"]
+
+
+def test_the_command_line_runs_the_filter_end_to_end(raw_input, tmp_path, capsys):
+    shard_dir = tmp_path / "shards"
+    code = extract.main(
+        ["placements", "--input", str(raw_input), "--shard-dir", str(shard_dir),
+         "--exclude-group", "vegetation"]
+    )
+    assert code == 0
+    assert _ids(shard_dir) == ["house", "road", "rock"]
