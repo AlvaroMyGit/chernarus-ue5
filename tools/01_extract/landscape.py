@@ -120,16 +120,31 @@ def _existing_is_ours(output: Path) -> None:
 def run_landscape(
     terrain_dir: Path,
     output: Path,
-    size: int = DEFAULT_SIZE,
+    size: Optional[int] = None,
     center: Optional[Sequence[float]] = None,
     tile_name: Optional[str] = None,
     tiles: Optional[dict] = None,
     dry_run: bool = False,
     force: bool = False,
+    full_map: bool = False,
 ) -> dict:
-    """Write a UE-oriented Landscape heightmap window and its import manifest."""
+    """Write a UE-oriented Landscape heightmap window and its import manifest.
+
+    With ``full_map`` the window is the whole exported map, padded on the north and east
+    edges (repeating the last row and column) up to ``LANDSCAPE_FULL_MAP_SIZE`` vertices.
+    """
     terrain_dir = Path(terrain_dir)
     output = Path(output)
+    if full_map:
+        if center is not None or tile_name is not None:
+            raise ValueError("--full-map cannot be combined with --center or --tile")
+        if size is not None and size != coord_config.LANDSCAPE_FULL_MAP_SIZE:
+            raise ValueError(
+                f"--full-map uses size {coord_config.LANDSCAPE_FULL_MAP_SIZE}; got --size {size}"
+            )
+        size = coord_config.LANDSCAPE_FULL_MAP_SIZE
+    elif size is None:
+        size = DEFAULT_SIZE
     if size not in coord_config.LANDSCAPE_VALID_SIZES:
         raise ValueError(
             f"size {size} is not a valid Landscape vertex count; "
@@ -154,9 +169,23 @@ def run_landscape(
     row0 = int(round(crop[1] / cell))
     if abs(col0 * cell - crop[0]) > 1e-6 or abs(row0 * cell - crop[1]) > 1e-6:
         raise ValueError(f"terrain crop_bbox {crop} is not aligned to the {cell} m grid")
-    center_m = _resolve_center(terrain, center, tile_name, tiles)
     shape = terrain.heightmap.shape  # [rows, columns]
-    start_col, start_row = window_origin_cells([col0, row0], shape, center_m, cell, size)
+    pad_rows = pad_cols = 0
+    if full_map:
+        world = terrain.world_size_m
+        if (col0, row0) != (0, 0) or list(crop) != [0.0, 0.0, world, world]:
+            raise ValueError(
+                "--full-map needs an export of the whole map (run 'heightmap' without --bbox or --tile); "
+                f"this crop is {crop}"
+            )
+        if shape[0] > size or shape[1] > size:
+            raise ValueError(f"the terrain grid {shape} does not fit a {size} vertex Landscape")
+        pad_rows, pad_cols = size - shape[0], size - shape[1]
+        center_m = [world / 2.0, world / 2.0]
+        start_col = start_row = 0
+    else:
+        center_m = _resolve_center(terrain, center, tile_name, tiles)
+        start_col, start_row = window_origin_cells([col0, row0], shape, center_m, cell, size)
     origin_m = [start_col * cell, start_row * cell]
     planned = ["landscape_heightmap.png", "landscape_heightmap.r16", "landscape_manifest.json"]
     report = {
@@ -168,6 +197,8 @@ def run_landscape(
         "center_dayz_m": center_m,
         "origin_dayz_m": origin_m,
         "extent_m": (size - 1) * cell,
+        "full_map": full_map,
+        "padding_cells": [pad_cols, pad_rows],
         "files": planned,
         "dry_run": dry_run,
     }
@@ -181,6 +212,7 @@ def run_landscape(
         "origin_dayz_m": origin_m,
         "center_dayz_m": center_m,
         "height_encoding": coord_config.HEIGHT_ENCODING_ID,
+        "full_map": full_map,
     }
     cache_path = output.parent / CACHE_FILENAME
     cache = load_cache(cache_path)
@@ -202,7 +234,11 @@ def run_landscape(
         raise ValueError(f"heightmap.npy shape {list(elevation.shape)} does not match manifest {shape}")
     local_row = start_row - row0
     local_col = start_col - col0
-    window = elevation[local_row : local_row + size, local_col : local_col + size]
+    if full_map:
+        # Pad the high (north, east) edges with the last row and column; the padding lies outside the map.
+        window = np.pad(elevation, ((0, pad_rows), (0, pad_cols)), mode="edge")
+    else:
+        window = elevation[local_row : local_row + size, local_col : local_col + size]
     # [z, x] -> [x, z]: image row = east (+Y_UE), image column = north (+X_UE).
     encoded = np.ascontiguousarray(encode_heights(window).T)
 
@@ -224,8 +260,9 @@ def run_landscape(
         extent_m=(size - 1) * cell,
         location_ue_cm=list(location),
         scale_ue=[scale_xy, scale_xy, coord_config.LANDSCAPE_Z_SCALE],
-        min_elevation_m=float(window.min()),
-        max_elevation_m=float(window.max()),
+        padding_cells=[pad_cols, pad_rows],
+        min_elevation_m=float(elevation.min()) if full_map else float(window.min()),
+        max_elevation_m=float(elevation.max()) if full_map else float(window.max()),
         center_dayz_m=center_m,
         center_ue_cm=list(coord_config.dayz_to_ue5(center_m[0], center_height, center_m[1])),
         heightmap_png=planned[0],

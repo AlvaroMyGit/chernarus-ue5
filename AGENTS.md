@@ -93,7 +93,7 @@ The route works for one model and is described in `docs/spikes/p3d-route.md`: `B
 
 ### Phase 3: World Partition, Terrain & Automated Assembly
 
-1. `Content/Python/import_landscape.py` imports a sandbox-sized Landscape at the native 7.5 m vertex spacing and checks every vertex. A full-map World Partition Landscape is still to do; its size is undecided.
+1. `Content/Python/import_landscape.py` imports a sandbox-sized Landscape at the native 7.5 m vertex spacing and checks every vertex. `Content/Python/build_full_terrain.py` builds the full-map World Partition Landscape (2080 vertices at 7.5 m, height encoding v2).
 2. Build `Content/Python/assemble_world.py`:
    * Group static buildings and repeated urban props into **Packed Level Actors** or **HISM** components per World Partition grid cell.
    * Route natural assets (trees, bushes, boulders) into **PCG Data Assets** / Foliage Instancers with proper wind/Nanite rules.

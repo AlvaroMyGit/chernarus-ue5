@@ -56,7 +56,7 @@ class Vector:
 
 
 SIZE = 13  # the stand-in accepts any size; small keeps the test fast
-SCALE = (750.0, 750.0, 200.0)
+SCALE = (750.0, 750.0, config.LANDSCAPE_Z_SCALE)
 
 
 class FakeUnreal(SimpleNamespace):

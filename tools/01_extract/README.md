@@ -167,11 +167,14 @@ location, scale and expected center position for in-editor checks.
 - **Orientation:** the image is the transpose of the NPY, so image row = east
   (+Y_UE) and column = north (+X_UE). No flip needed on import.
 - **Encoding:** `z_cm = (value - 32768) / 128 * ZScale`, with ZScale fixed at
-  `LANDSCAPE_Z_SCALE` (200). Sea level is value 32768, so the actor Z equals
+  `LANDSCAPE_Z_SCALE` (250, encoding `ue-landscape-z250-mid32768-v2`: -640 m to +640 m, 1.95 cm steps). Sea level is value 32768, so the actor Z equals
   `LANDSCAPE_ORIGIN_OFFSET_Z`.
 - **Size:** `--size` must be a valid Landscape vertex count (127, 253, 505,
-  1009, 2017, 4033). Full-map resampling (2048 samples is not valid) is a
-  separate decision.
+  1009, 2017, 2080, 4033). **Whole map:** export the terrain without `--bbox`, then pass
+  `--full-map` (no `--size`, `--center` or `--tile`): the 2048 x 2048 samples become a
+  2080 vertex Landscape (33 components) at the native 7.5 m, with the last row and
+  column repeated on the north and east edges. In the editor, `Content/Python/build_full_terrain.py`
+  turns that folder into a saved World Partition level.
 - **Placement:** the actor location comes from the window's absolute DayZ origin
   (the crop snaps to the 7.5 m grid, so the preset bbox is not used). XY scale is
   `cell_size_m * 100` (750).

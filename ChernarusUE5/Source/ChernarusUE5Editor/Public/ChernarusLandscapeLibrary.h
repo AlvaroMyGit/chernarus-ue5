@@ -38,6 +38,18 @@ public:
 		const FString& R16Path, int32 SizeVerts, FVector Location, FVector Scale, const FString& Label);
 
 	/**
+	 * Split an imported Landscape into World Partition streaming proxies, one per
+	 * GridSizeInComponents x GridSizeInComponents block of components. The world
+	 * must already be a World Partition world (for example made from the OpenWorld
+	 * template); otherwise this logs an error and changes nothing.
+	 *
+	 * @param GridSizeInComponents  Components per proxy per axis, 1 to 16.
+	 * @return The number of streaming proxies, or -1 on failure.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Chernarus|Landscape")
+	static int32 PartitionLandscape(ALandscape* Landscape, int32 GridSizeInComponents);
+
+	/**
 	 * Read every vertex height back out of the Landscape's heightmap texture and
 	 * compare it with the source .r16 as exact uint16 values (no interpolation, no
 	 * collision). This is the ground truth for "did the import preserve the data".

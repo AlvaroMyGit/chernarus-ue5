@@ -9,6 +9,8 @@
 #include "LandscapeEdit.h"
 #include "LandscapeInfo.h"
 #include "LandscapeProxy.h"
+#include "LandscapeStreamingProxy.h"
+#include "LandscapeSubsystem.h"
 #include "Misc/FileHelper.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogChernarusLandscape, Log, All);
@@ -21,7 +23,7 @@ namespace
 
 	// Supported vertex counts per side, N * 63 + 1. Mirrors LANDSCAPE_VALID_SIZES
 	// in tools/03_coord_transform/config.py (compared by a test).
-	constexpr int32 ValidLandscapeSizes[] = { 127, 253, 505, 1009, 2017, 4033 };
+	constexpr int32 ValidLandscapeSizes[] = { 127, 253, 505, 1009, 2017, 2080, 4033 };
 
 	bool IsValidLandscapeSize(int32 SizeVerts)
 	{
@@ -112,6 +114,45 @@ ALandscape* UChernarusLandscapeLibrary::ImportLandscapeFromR16(
 	UE_LOG(LogChernarusLandscape, Display, TEXT("Imported %s as %s (%d x %d vertices)."),
 		*R16Path, *Label, SizeVerts, SizeVerts);
 	return Landscape;
+}
+
+int32 UChernarusLandscapeLibrary::PartitionLandscape(ALandscape* Landscape, int32 GridSizeInComponents)
+{
+	if (!Landscape || GridSizeInComponents < 1 || GridSizeInComponents > 16)
+	{
+		UE_LOG(LogChernarusLandscape, Error, TEXT("PartitionLandscape needs a Landscape and a grid size of 1 to 16 components."));
+		return -1;
+	}
+
+	UWorld* World = Landscape->GetWorld();
+	ULandscapeSubsystem* Subsystem = World ? World->GetSubsystem<ULandscapeSubsystem>() : nullptr;
+	ULandscapeInfo* Info = Landscape->GetLandscapeInfo();
+	if (!Subsystem || !Info)
+	{
+		UE_LOG(LogChernarusLandscape, Error, TEXT("The Landscape has no landscape info or the world has no Landscape subsystem."));
+		return -1;
+	}
+	if (!Subsystem->IsGridBased())
+	{
+		// ChangeGridSize does nothing in a world without World Partition, so report it.
+		UE_LOG(LogChernarusLandscape, Error, TEXT("The world is not a World Partition world; cannot split the Landscape into streaming proxies."));
+		return -1;
+	}
+
+	Subsystem->ChangeGridSize(Info, static_cast<uint32>(GridSizeInComponents));
+
+	int32 ProxyCount = 0;
+	Info->ForEachLandscapeProxy([&ProxyCount](ALandscapeProxy* Proxy)
+	{
+		if (Cast<ALandscapeStreamingProxy>(Proxy))
+		{
+			++ProxyCount;
+		}
+		return true;
+	});
+	UE_LOG(LogChernarusLandscape, Display, TEXT("Split %s into %d streaming proxies (%d x %d components each)."),
+		*Landscape->GetActorLabel(), ProxyCount, GridSizeInComponents, GridSizeInComponents);
+	return ProxyCount;
 }
 
 bool UChernarusLandscapeLibrary::VerifyLandscapeAgainstR16(
