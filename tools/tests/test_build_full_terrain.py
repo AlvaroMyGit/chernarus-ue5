@@ -74,7 +74,7 @@ def test_parse_args_defaults_and_flags(script):
 
 @pytest.mark.parametrize(
     "argv",
-    [[], ["dir", "--grid-size", "0"], ["dir", "--grid-size", "17"], ["dir", "--nope"], ["a", "b"], ["dir", "--grid-size"]],
+    [[], ["dir", "--grid-size", "0"], ["dir", "--grid-size", "17"], ["dir", "--grid-size", "abc"], ["dir", "--nope"], ["a", "b"], ["dir", "--grid-size"]],
 )
 def test_parse_args_rejects_bad_input(script, argv):
     with pytest.raises(SystemExit):

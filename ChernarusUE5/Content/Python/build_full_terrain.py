@@ -29,7 +29,8 @@ Options:
     --streamed          let World Partition load proxies by distance (default: every proxy is
                         always loaded, so the whole island is visible when the level opens)
     --no-material       leave the default engine material on the Landscape
-    --no-save           run every step and check but do not save
+    --no-save           run every step and check but do not save (this also skips the material,
+                        which is a file on disk and is only replaced by a run that passes and saves)
 
 Checks, as in import_landscape.py (slice B2): every vertex is read back from the
 heightmap texture and compared with the .r16 as raw uint16 (the hard gate); sampled
@@ -97,7 +98,12 @@ def parse_args(argv):
             if not args:
                 raise SystemExit("%s needs a value" % arg)
             value = args.pop(0)
-            options[arg[2:].replace("-", "_")] = int(value) if arg == "--grid-size" else value
+            if arg == "--grid-size":
+                try:
+                    value = int(value)
+                except ValueError:
+                    raise SystemExit("--grid-size needs a whole number, got %r" % value)
+            options[arg[2:].replace("-", "_")] = value
         elif arg.startswith("--"):
             raise SystemExit("unknown option %s" % arg)
         elif options["landscape_dir"] is None:
@@ -106,7 +112,7 @@ def parse_args(argv):
             raise SystemExit("unexpected argument %s (keep paths free of spaces or quote them)" % arg)
     if options["landscape_dir"] is None:
         raise SystemExit("usage: build_full_terrain.py <landscape_export_dir> [--grid-size N] [--save-level P] "
-                         "[--material-path P] [--no-material] [--no-save]")
+                         "[--material-path P] [--no-material] [--no-save] [--streamed]")
     if not 1 <= options["grid_size"] <= 16:
         raise SystemExit("--grid-size must be 1 to 16")
     return options
@@ -325,17 +331,21 @@ def main(argv):
     if not options["streamed"] and make_proxies_always_loaded() != proxies:
         raise SystemExit("could not set every streaming proxy to always loaded")
 
-    if options["material"]:
+    if not verify(landscape, manifest, directory, options):
+        log("RESULT FAIL")
+        raise SystemExit("terrain verification failed; the level was not saved")
+
+    # The material is an asset on disk, so it is only replaced once the terrain has passed and
+    # the run is going to save (a --no-save run, or a failed check, leaves existing assets alone).
+    if options["material"] and not options["save"]:
+        log("material step skipped because of --no-save")
+    elif options["material"]:
         try:
             material = build_material(options["material_path"])
             landscape.set_editor_property("landscape_material", material)
             log("assigned %s to the Landscape" % options["material_path"])
         except Exception as error:  # the terrain is still usable with the default material
             log("WARNING material step failed, keeping the default material: %r" % (error,))
-
-    if not verify(landscape, manifest, directory, options):
-        log("RESULT FAIL")
-        raise SystemExit("terrain verification failed; the level was not saved")
 
     if options["save"]:
         world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
