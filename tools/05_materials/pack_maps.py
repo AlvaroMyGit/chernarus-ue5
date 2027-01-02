@@ -38,7 +38,15 @@ from paa_convert import (
     convert_textures,
     output_map_pair,
 )
-from texture_index import Survey, SurveyEntry, SurveySlot, SurveyStage, texture_suffix
+from texture_index import (
+    Survey,
+    SurveyEntry,
+    SurveySlot,
+    SurveySlotOnly,
+    SurveyStage,
+    parse_slot_name,
+    texture_suffix,
+)
 
 # These are deliberately assumptions, not verified DayZ channel contracts.
 # Claude can change them after inspecting the editor result.
@@ -172,7 +180,7 @@ class MapValue(ContractModel):
 
 class MaterialEntry(ContractModel):
     shader: str = Field(min_length=1)
-    rvmat: str
+    rvmat: Optional[str]
     slot_texture: Optional[str]
     slot_names: list[str]
     base_color: Optional[MapValue]
@@ -185,7 +193,9 @@ class MaterialEntry(ContractModel):
 
     @field_validator("rvmat")
     @classmethod
-    def _rvmat(cls, value: str) -> str:
+    def _rvmat(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
         return canonical_path(value, suffix=".rvmat")
 
     @field_validator("slot_texture")
@@ -209,13 +219,19 @@ def _normalize_material_key(key: str, entry: MaterialEntry) -> str:
     if key.count("|") != 1:
         raise ValueError("material key must contain one slot/rvmat separator")
     slot_part, rvmat_part = key.split("|")
-    rvmat = canonical_path(rvmat_part, suffix=".rvmat")
-    if rvmat != entry.rvmat:
-        raise ValueError("material key rvmat does not match its entry")
+    if entry.rvmat is None:
+        if rvmat_part != "-":
+            raise ValueError("slot-only material key must end in '|-'")
+    else:
+        rvmat_part = canonical_path(rvmat_part, suffix=".rvmat")
+        if rvmat_part != entry.rvmat:
+            raise ValueError("material key rvmat does not match its entry")
     if slot_part == "-":
         if entry.slot_texture is not None:
             raise ValueError("empty material key requires a null slot_texture")
-        return f"-|{rvmat}"
+        if entry.rvmat is None:
+            raise ValueError("slot-only material keys need a texture or constant")
+        return f"-|{rvmat_part}"
     if slot_part.casefold().startswith("const:"):
         raw_values = slot_part.split(":", 1)[1].split(",")
         if len(raw_values) != 4:
@@ -228,11 +244,11 @@ def _normalize_material_key(key: str, entry: MaterialEntry) -> str:
             raise ValueError("constant material key has a non-finite channel")
         if entry.slot_texture is not None:
             raise ValueError("constant material key requires a null slot_texture")
-        return f"const:{_constant_text(values)}|{rvmat}"
+        return f"const:{_constant_text(values)}|{rvmat_part}"
     texture = canonical_path(slot_part, suffix=".paa")
     if texture != entry.slot_texture:
         raise ValueError("material key texture does not match its slot_texture")
-    return f"{texture}|{rvmat}"
+    return f"{texture}|{rvmat_part}"
 
 
 class MaterialsManifest(ContractModel):
@@ -422,6 +438,22 @@ def _known_keys(value: str) -> set[str]:
     return keys
 
 
+def _slot_only_keys(record: SurveySlotOnly) -> set[str]:
+    keys: set[str] = set()
+    if record.texture is not None:
+        keys.update(_known_keys(record.texture))
+    for model in record.models:
+        keys.update(_known_keys(model))
+    for slot_name in record.slot_names:
+        keys.update(_known_keys(slot_name))
+        parsed = parse_slot_name(slot_name)
+        if parsed.texture is not None:
+            keys.update(_known_keys(parsed.texture))
+        if parsed.rvmat is not None:
+            keys.update(_known_keys(parsed.rvmat))
+    return keys
+
+
 def _select_entries(
     survey: Survey, only: Optional[Sequence[str]], limit: Optional[int]
 ) -> tuple[list[SurveyEntry], set[str]]:
@@ -441,6 +473,9 @@ def _select_entries(
         for model in record.models:
             add_model(model)
     for record in survey.missing_slot_textures:
+        for model in record.models:
+            add_model(model)
+    for record in survey.slot_only:
         for model in record.models:
             add_model(model)
     for issue in survey.slot_issues:
@@ -464,6 +499,8 @@ def _select_entries(
         known.update(keys)
     for rvmat in rvmat_models:
         known.update(_known_keys(rvmat))
+    for record in survey.slot_only:
+        known.update(_slot_only_keys(record))
     requested_values = [_request_keys(value) for value in only]
     unknown = [
         value
@@ -497,6 +534,43 @@ def _select_entries(
             model for entry in limited for model in entry.models
         }
     return limited, selected_models
+
+
+def _slot_only_key(slot: SurveySlotOnly) -> str:
+    if slot.constant is not None:
+        return "const:" + _constant_text(slot.constant) + "|-"
+    if slot.texture is not None:
+        return slot.texture + "|-"
+    raise ValueError("a slot-only record needs a texture or constant")
+
+
+def _select_slot_only(
+    survey: Survey,
+    only: Optional[Sequence[str]],
+    limit: Optional[int],
+    selected_models: set[str],
+) -> tuple[list[SurveySlotOnly], set[str]]:
+    records = list(survey.slot_only)
+    if only:
+        requested: set[str] = set()
+        for value in only:
+            requested.update(_request_keys(value))
+        selected = []
+        for record in records:
+            keys = _slot_only_keys(record)
+            if keys & requested or any(
+                model in selected_models for model in record.models
+            ):
+                selected.append(record)
+        records = selected
+    records.sort(key=_slot_only_key)
+    if limit is not None:
+        records = records[:limit]
+    # Only the records that are kept widen the set of selected models; a record
+    # cut off by --limit must not pull its model into the manifest's no_material.
+    return records, selected_models | {
+        model for record in records for model in record.models
+    }
 
 
 def _shader_mapping(
@@ -701,6 +775,99 @@ def _material_entry(
     )
 
 
+def _slot_only_alpha(
+    slot: SurveySlotOnly,
+    textures: dict[str, TextureEntry],
+    out_dir: Path,
+) -> tuple[str, bool, list[str]]:
+    if slot.constant is not None:
+        alpha = "blend" if slot.constant[3] < 1.0 else "opaque"
+        return alpha, False, []
+    texture = textures.get(slot.texture) if slot.texture is not None else None
+    if texture is None or texture.status != "ok" or texture.png is None:
+        return "opaque", False, []
+    try:
+        source_path = safe_output_path(out_dir, texture.png)
+        if not source_path.is_file() or source_path.is_symlink():
+            return "opaque", False, []
+        with Image.open(source_path) as image:
+            minimum_alpha = image.convert("RGBA").getchannel("A").getextrema()[0]
+    except Exception as error:
+        return (
+            "opaque",
+            False,
+            [f"could not read slot texture alpha: {type(error).__name__}"],
+        )
+    if minimum_alpha >= 250:
+        return "opaque", False, []
+    filename = slot.texture.rsplit("/", 1)[-1].casefold()
+    alpha = "blend" if "glass" in filename else "cutout"
+    return alpha, True, []
+
+
+def _pack_slot_only_base_colors(
+    records: Sequence[SurveySlotOnly],
+    out_dir: Path,
+    textures: dict[str, TextureEntry],
+) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    sources = sorted(
+        {record.texture for record in records if record.texture is not None}
+    )
+    for source in sources:
+        texture = textures.get(source)
+        if texture is None or texture.status != "ok" or texture.png is None:
+            continue
+        try:
+            source_path = safe_output_path(out_dir, texture.png)
+            with Image.open(source_path) as image:
+                packed = pack_base_color(image)
+            output_path = safe_output_path(
+                out_dir, texture_png_path(source, "base_color")
+            )
+            _write_png_atomic(packed, output_path)
+        except Exception as error:
+            errors[source] = f"could not pack base_color: {type(error).__name__}"
+    return errors
+
+
+def _slot_only_material_entry(
+    slot: SurveySlotOnly,
+    textures: dict[str, TextureEntry],
+    out_dir: Path,
+    pack_errors: dict[str, str],
+) -> MaterialEntry:
+    notes = ["no rvmat: slot texture only", *slot.notes]
+    base_color: Optional[MapValue] = None
+    if slot.constant is not None:
+        base_color = MapValue(constant=slot.constant)
+    elif slot.texture is not None:
+        texture = textures.get(slot.texture)
+        if texture is None or texture.status != "ok" or texture.png is None:
+            notes.append(f"base_color source conversion failed: {slot.texture}")
+        elif slot.texture in pack_errors:
+            notes.append(pack_errors[slot.texture])
+        else:
+            base_color = MapValue(
+                png=texture_png_path(slot.texture, "base_color")
+            )
+    alpha, two_sided, alpha_notes = _slot_only_alpha(slot, textures, out_dir)
+    notes.extend(alpha_notes)
+    return MaterialEntry(
+        shader="none",
+        rvmat=None,
+        slot_texture=slot.texture,
+        slot_names=list(slot.slot_names),
+        base_color=base_color,
+        normal=MapValue(constant=[0.5, 0.5, 1.0, 1.0]),
+        orm=None,
+        alpha=alpha,
+        two_sided=two_sided,
+        notes=sorted(set(notes)),
+        models=list(slot.models),
+    )
+
+
 def _pack_plan(
     plan: MaterialPlan,
     out_dir: Path,
@@ -783,6 +950,12 @@ def run_convert(
     survey = _load_survey(survey_path)
     mapping = _load_mapping(mapping_path)
     selected, selected_models = _select_entries(survey, only, limit)
+    slot_only_records, selected_models = _select_slot_only(
+        survey, only, limit, selected_models
+    )
+    slot_only_constants = sum(
+        record.constant is not None for record in slot_only_records
+    )
     # A rvmat can be used with several slot textures.  Keep one plan per
     # identity while sharing the rvmat's normal and ORM choices.
     plans = [
@@ -795,6 +968,7 @@ def run_convert(
     if (only or limit is not None) and not force and existing_materials is not None:
         old_identities = set(existing_materials.materials)
         new_identities = {_material_key(plan) for plan in plans}
+        new_identities.update(_slot_only_key(record) for record in slot_only_records)
         old_models = set(existing_materials.no_material) - selected_models
         if old_identities - new_identities or old_models:
             raise ValueError("refusing to overwrite a materials manifest with a partial run")
@@ -809,6 +983,9 @@ def run_convert(
         for role, choice in plan.choices.items():
             if choice.source is not None:
                 source_roles.setdefault(choice.source, set()).add(output_roles[role])
+    for record in slot_only_records:
+        if record.texture is not None:
+            source_roles.setdefault(record.texture, set()).add("bc")
     jobs_to_convert: list[dict] = []
     for game_path in sorted(source_roles):
         resolved = resolver.resolve(game_path)
@@ -847,7 +1024,9 @@ def run_convert(
     if dry_run:
         return {
             "command": "convert",
-            "materials": len(plans),
+            "materials": len(plans) + len(slot_only_records),
+            "slot_only": len(slot_only_records),
+            "slot_only_constants": slot_only_constants,
             "textures": len(jobs_to_convert),
             "to_convert": conversion["to_convert"],
             "cached": conversion["cached"],
@@ -860,9 +1039,16 @@ def run_convert(
     textures = {entry.source: entry for entry in texture_entries}
     for plan in plans:
         _pack_plan(plan, out_dir, textures, flip_green=flip_green)
+    pack_errors = _pack_slot_only_base_colors(
+        slot_only_records, out_dir, textures
+    )
     material_rows = {
         _material_key(plan): _material_entry(plan, textures) for plan in plans
     }
+    for record in slot_only_records:
+        material_rows[_slot_only_key(record)] = _slot_only_material_entry(
+            record, textures, out_dir, pack_errors
+        )
     no_material = (
         survey.no_material
         if not only and limit is None
@@ -891,6 +1077,8 @@ def run_convert(
     return {
         "command": "convert",
         "materials": len(material_rows),
+        "slot_only": len(slot_only_records),
+        "slot_only_constants": slot_only_constants,
         "textures": denominator,
         "to_convert": conversion["to_convert"],
         "cached": conversion["cached"],

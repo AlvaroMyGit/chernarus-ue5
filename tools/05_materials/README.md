@@ -185,12 +185,35 @@ have no PNG path and carry short messages without absolute paths. The schema als
 permits `missing` for externally produced manifests; this converter emits
 `failed` for an absent PAA source.
 
+## Slot-only materials
+
+A slot with a resolvable texture or generated CO colour but no usable rvmat becomes a
+merged record in the survey's top-level `slot_only` list. "No usable rvmat" means a
+missing file, `default.rvmat` in any letter case, or an empty rvmat part. A found rvmat
+keeps the normal rvmat path. An unresolved slot texture stays only in
+`missing_slot_textures` and produces no slot-only record. Slot-only rows also retain
+`ambiguous`, `candidates`, and `notes` when the texture lookup is ambiguous.
+
+Each slot-only record produces one `materials.json` entry keyed by `<texture>|-` or
+`const:r,g,b,a|-`. Its `rvmat` is null, its shader is `none`, its normal is the flat
+constant `[0.5, 0.5, 1.0, 1.0]`, and its ORM is null. Records with the same slot colour
+identity share one entry and merge their original slot names and models. The slot
+texture is converted once even when several records or rvmat materials use it.
+
+Alpha comes from the converted source PNG: a minimum alpha below 250 is `cutout` and
+sets `two_sided`, except that a file name containing `glass` uses `blend`. A constant
+with alpha below 1 uses `blend`. A missing PNG, including a dry run, uses `opaque`.
+The survey `counts` and both convert summaries report `slot_only` (record count) and
+`slot_only_constants` (constant-record count).
+
 ## Materials manifest
 
 `materials.json` has schema version 2 and one entry per `(slot colour, rvmat)`
-identity. The key is `<texture game path>|<rvmat game path>`,
+identity, plus one entry per slot-only identity. The rvmat-backed key is
+`<texture game path>|<rvmat game path>`,
 `const:r,g,b,a|<rvmat game path>` for a generated slot colour, or
-`-|<rvmat game path>` when the slot has no resolved colour. Every entry retains
+`-|<rvmat game path>` when the slot has no resolved colour. Slot-only keys use the
+same slot-colour formatting with an empty rvmat part. Every entry retains
 `shader`, `base_color`, `normal`, `orm`, `alpha`, `two_sided`, `notes`, and
 `models`, and adds `rvmat`, `slot_texture`, and `slot_names`. Normal, ORM, alpha,
 and rvmat-level notes are shared by entries with the same rvmat; BaseColor and

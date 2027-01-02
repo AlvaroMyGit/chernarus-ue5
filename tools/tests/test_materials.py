@@ -18,7 +18,7 @@ import materials_cli
 import pack_maps
 import paa_convert
 import texture_index
-from material_common import validate_json_schema
+from material_common import source_png_path, validate_json_schema
 from pack_maps import MappingDocument, SurveyEntry, SurveyStage
 from pack_maps import decode_normal, pack_base_color, pack_orm
 from rvmat_parse import parse_rvmat
@@ -497,6 +497,8 @@ def test_survey_and_convert_outputs_validate_against_shipped_schemas(tmp_path, m
         "slot_textures": 1,
         "missing_slot_textures": 0,
         "ambiguous_slot_textures": 0,
+        "slot_only": 1,
+        "slot_only_constants": 0,
     }
     assert survey["no_material"] == [MODEL, "dz/test/near/no_material_only.p3d"]
     assert survey["empty_slots"] == ["dz/test/near/empty_slots.p3d"]
@@ -935,3 +937,187 @@ def test_orm_constant_uses_image_packing_for_both_gloss_settings(monkeypatch):
         assert pack_maps.pack_orm_constant(colour) == expected_constant
         plan = pack_maps._plan_material(entry, mapping)
         assert plan.choices["specular"].value.constant == expected_constant
+
+
+def make_slot_only_setup(
+    tmp_path: Path, monkeypatch, slots_by_model: dict[str, list[str]]
+) -> dict:
+    setup = make_basic_tree(tmp_path, monkeypatch)
+    rows = [
+        a3_model_row(model, "ok", slots)
+        for model, slots in slots_by_model.items()
+    ]
+    write_json(setup["models"], {"schema_version": 1, "models": rows})
+    return setup
+
+
+def test_slot_only_survey_covers_missing_default_and_empty_rvmats(
+    tmp_path, monkeypatch
+):
+    generated = "#(argb,8,8,3)color(0.25,0.5,0.75,1.0,co)"
+    slots = [
+        f"P3D: {generated} :: absent.rvmat",
+        f"P3D: {generated} :: DEFAULT.RVMAT",
+        f"P3D: {generated} :: ",
+        "P3D: wall_co.paa :: absent2.rvmat",
+        "P3D: wall_co.paa :: DeFaUlT.RvMaT",
+        "P3D: wall_co.paa :: ",
+        "P3D: wall_co.paa :: wall.rvmat",
+        "P3D: absent.paa :: absent3.rvmat",
+    ]
+    setup = make_slot_only_setup(tmp_path, monkeypatch, {MODEL: slots})
+    report = run_basic_survey(setup)
+    survey = json.loads(setup["survey"].read_text(encoding="utf-8"))
+    texture_index.Survey.model_validate(survey)
+
+    assert len(survey["rvmats"]) == 1
+    assert len(survey["slot_only"]) == 2
+    assert report["slot_only"] == 2
+    assert report["slot_only_constants"] == 1
+    assert survey["counts"]["slot_only"] == 2
+    assert survey["counts"]["slot_only_constants"] == 1
+    constant = next(
+        record for record in survey["slot_only"] if record["constant"] is not None
+    )
+    texture = next(
+        record for record in survey["slot_only"] if record["texture"] is not None
+    )
+    assert constant["constant"] == [0.25, 0.5, 0.75, 1.0]
+    assert len(constant["slot_names"]) == 3
+    assert len(texture["slot_names"]) == 3
+    assert texture["texture"] == "dz/test/near/wall_co.paa"
+    assert all(
+        "P3D: wall_co.paa :: wall.rvmat" not in record["slot_names"]
+        for record in survey["slot_only"]
+    )
+    assert [record["name"] for record in survey["missing_slot_textures"]] == [
+        "absent.paa"
+    ]
+    assert all(
+        record["texture"] != "dz/test/near/absent.paa"
+        for record in survey["slot_only"]
+    )
+    assert "default.rvmat" not in {
+        record["rvmat"] for record in survey["missing_rvmats"]
+    }
+
+
+def test_slot_only_material_keys_content_merging_and_schema(tmp_path, monkeypatch):
+    generated = "#(argb,8,8,3)color(0.25,0.5,0.75,1.0,co)"
+    second_model = "dz/test/near/second.p3d"
+    setup = make_slot_only_setup(
+        tmp_path,
+        monkeypatch,
+        {
+            MODEL: [
+                "P3D: wall_co.paa.001 :: missing.rvmat",
+                f"P3D: {generated} :: DEFAULT.RVMAT",
+                "P3D: wall_co.paa :: ",
+            ],
+            second_model: ["P3D: WALL_CO.PAA :: other.rvmat"],
+        },
+    )
+    run_basic_survey(setup)
+    write_json(setup["mapping"], {"schema_version": 1, "shaders": {}})
+    dry = run_basic_convert(setup, dry_run=True)
+    assert dry["slot_only"] == 2 and dry["slot_only_constants"] == 1
+    assert not (setup["survey"].parent / "materials.json").exists()
+
+    report = run_basic_convert(setup)
+    materials = json.loads(
+        (setup["survey"].parent / "materials.json").read_text(encoding="utf-8")
+    )
+    textures = json.loads(
+        (setup["survey"].parent / "textures_manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    jsonschema.validate(
+        materials,
+        json.loads((TOOLS_DIR / "schemas" / "materials.schema.json").read_text()),
+    )
+    jsonschema.validate(
+        textures,
+        json.loads((TOOLS_DIR / "schemas" / "textures_manifest.schema.json").read_text()),
+    )
+    assert report["slot_only"] == 2 and report["slot_only_constants"] == 1
+    assert report["materials"] == 2 and report["textures"] == 1
+    texture_key = "dz/test/near/wall_co.paa|-"
+    constant_key = "const:0.25,0.5,0.75,1.0|-"
+    assert set(materials["materials"]) == {texture_key, constant_key}
+    wall = materials["materials"][texture_key]
+    assert wall["rvmat"] is None and wall["shader"] == "none"
+    assert wall["slot_texture"] == "dz/test/near/wall_co.paa"
+    assert wall["base_color"]["png"].endswith("wall_co_bc.png")
+    assert wall["normal"] == {"constant": [0.5, 0.5, 1.0, 1.0]}
+    assert wall["orm"] is None
+    assert "no rvmat: slot texture only" in wall["notes"]
+    assert len(wall["slot_names"]) == 3
+    assert "P3D: wall_co.paa :: missing.rvmat" in wall["slot_names"]
+    assert wall["models"] == [MODEL, second_model]
+    constant = materials["materials"][constant_key]
+    assert constant["rvmat"] is None and constant["shader"] == "none"
+    assert constant["slot_texture"] is None
+    assert constant["base_color"] == {
+        "constant": [0.25, 0.5, 0.75, 1.0]
+    }
+    assert constant["normal"] == {"constant": [0.5, 0.5, 1.0, 1.0]}
+    assert constant["orm"] is None and constant["alpha"] == "opaque"
+    assert len(textures["textures"]) == 1
+    assert textures["textures"][0]["output_map"] == "bc"
+
+
+def test_slot_only_alpha_uses_converted_source_png(tmp_path):
+    out_dir = tmp_path / "alpha"
+    sources = {
+        "opaque": "dz/test/opaque_co.paa",
+        "transparent": "dz/test/transparent_co.paa",
+        "glass": "dz/test/glass_co.paa",
+        "missing": "dz/test/missing_co.paa",
+    }
+    textures = {}
+    for name, source in sources.items():
+        textures[source] = paa_convert.TextureEntry(
+            source=source,
+            status="ok",
+            message=None,
+            png=source_png_path(source),
+            source_size=1,
+            source_sha256="0" * 64,
+            tool_version=paa_convert.TOOL_VERSION,
+            output_map="bc",
+            output_maps=["bc"],
+        )
+        if name == "missing":
+            continue
+        path = out_dir / source_png_path(source)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name == "opaque":
+            image = Image.new("RGB", (1, 1), (10, 20, 30))
+        else:
+            image = Image.new("RGBA", (2, 1), (10, 20, 30, 255))
+            image.putpixel((0, 0), (10, 20, 30, 100))
+        image.save(path, format="PNG")
+
+    def material_for(source: str):
+        slot = texture_index.SurveySlotOnly(
+            texture=source, slot_names=[], models=[MODEL]
+        )
+        return pack_maps._slot_only_material_entry(slot, textures, out_dir, {})
+
+    opaque = material_for(sources["opaque"])
+    assert opaque.alpha == "opaque" and opaque.two_sided is False
+    transparent = material_for(sources["transparent"])
+    assert transparent.alpha == "cutout" and transparent.two_sided is True
+    glass = material_for(sources["glass"])
+    assert glass.alpha == "blend" and glass.two_sided is True
+    missing = material_for(sources["missing"])
+    assert missing.alpha == "opaque" and missing.two_sided is False
+    constant = texture_index.SurveySlotOnly(
+        constant=[0.2, 0.3, 0.4, 0.5], slot_names=[], models=[MODEL]
+    )
+    constant_material = pack_maps._slot_only_material_entry(
+        constant, {}, out_dir, {}
+    )
+    assert constant_material.alpha == "blend"
+    assert constant_material.two_sided is False
