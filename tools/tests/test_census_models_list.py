@@ -59,24 +59,26 @@ def read_json(path):
 def run_synthetic(tmp_path, monkeypatch, **overrides):
     tmp_path.mkdir(parents=True, exist_ok=True)
     source = tmp_path / "synthetic.wrp"
-    source.write_bytes(b"synthetic reader fixture")
+    if not source.exists():  # a second call must not change the files the cache is keyed on
+        source.write_bytes(b"synthetic reader fixture")
     output = tmp_path / "census.json"
     list_output = tmp_path / "models.json"
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "models": [
-                    {"model": PLANT, "status": "ok"},
-                    {"model": OTHER_A, "status": "ok"},
-                    {"model": OTHER_B, "status": "failed"},
-                    {"model": ROAD, "status": "failed"},
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
+    if not manifest.exists():
+        manifest.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "models": [
+                        {"model": PLANT, "status": "ok"},
+                        {"model": OTHER_A, "status": "ok"},
+                        {"model": OTHER_B, "status": "failed"},
+                        {"model": ROAD, "status": "failed"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
     unpacked = tmp_path / "unpacked"
     unpacked.mkdir(exist_ok=True)
     resolvable = {normalized(PLANT), normalized(OTHER_A), normalized(ROCK)}
@@ -356,3 +358,41 @@ def test_version_two_schema_and_old_version_refusal(tmp_path, monkeypatch):
     output.write_text(json.dumps(old), encoding="utf-8")
     with pytest.raises(ValueError, match="unsupported census schema version 1"):
         run_synthetic(tmp_path, monkeypatch)
+
+
+def test_list_limit_breaks_ties_in_the_order_of_the_written_path():
+    rows = [
+        {"model": "dz/a/x.p3d", "objects": 5, "group": "other", "status": "absent", "resolvable": True},
+        {"model": "dz/a0/x.p3d", "objects": 5, "group": "other", "status": "absent", "resolvable": True},
+    ]
+    # In the written list the backslash sorts after the digits, so "dz\\a0" comes first.
+    chosen = census._build_models_list(rows, limit=1)
+    assert [row.model for row in chosen.models] == [BS.join(["dz", "a0", "x.p3d"])]
+
+
+def test_list_is_rewritten_identically_on_a_cache_hit(tmp_path, monkeypatch):
+    first_plan, _report, list_path = run_synthetic(tmp_path, monkeypatch, force=False)
+    first = list_path.read_bytes()
+    list_path.unlink()
+    second_plan, _report, _list = run_synthetic(tmp_path, monkeypatch, force=False)
+    assert second_plan["skipped"] is True and first_plan["skipped"] is False
+    assert list_path.read_bytes() == first
+
+
+def test_cli_list_resolvable_only_without_unpacked_root_is_a_clear_error(tmp_path, capsys):
+    source = tmp_path / "synthetic.wrp"
+    source.write_bytes(b"synthetic reader fixture")
+    exit_code = extract.main(
+        [
+            "census",
+            "--wrp",
+            str(source),
+            "--output",
+            str(tmp_path / "census.json"),
+            "--models-list",
+            str(tmp_path / "models.json"),
+            "--list-resolvable-only",
+        ]
+    )
+    assert exit_code == 2
+    assert "--list-resolvable-only requires --unpacked-root" in capsys.readouterr().err

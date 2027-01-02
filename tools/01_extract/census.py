@@ -278,7 +278,7 @@ def _build_models_list(
     ]
     if limit is not None:
         selected = sorted(
-            selected, key=lambda row: (-row["objects"], row["model"])
+            selected, key=lambda row: (-row["objects"], _list_model_path(row["model"]))
         )[:limit]
     rows = [
         {"model": _list_model_path(row["model"]), "object_count": row["objects"]}
