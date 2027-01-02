@@ -28,8 +28,12 @@ planned asset path, without the materials and textures of the FBX, and then assi
 material instance of every slot **by index** (the slot names of the FBX lose their texture part,
 only the order of the manifest identifies a slot). A `null` or unmatched slot keeps the default
 material. With `--fbx-root`, `--limit N` takes the first N meshes and only the materials and
-textures they use. A mesh whose slot count differs from the plan is reported and left
-unassigned. `--replace` re-imports a mesh in place. The read-back checks 25 meshes: slot count,
+textures they use. Blender leaves a "no material" slot out of the FBX when no face uses it, so a
+mesh can have fewer slots than the manifest: the slots are lined up in order, a missing "no
+material" slot is skipped (`align_slots`, with the raw slots that `load_raw_slots` reads from
+`models_manifest.json` in `--fbx-root`),
+and a mesh that still does not line up is reported and left unassigned. `--replace` re-imports a
+mesh in place. The read-back checks 25 meshes: slot count,
 the material of every slot, and a non-empty bounding box.
 
 The master materials (nothing in them comes from the game)
@@ -544,28 +548,86 @@ def material_paths_of(plan):
     return {m["key"]: m["asset_path"] for m in plan["materials"]}
 
 
-def assign_slots(mesh, slots, material_paths, problems, asset_path):
+def is_no_material(raw):
+    """True for a manifest slot such as "P3D: no material.036" (faces without a material)."""
+    return raw.split("P3D:", 1)[-1].strip().lower().startswith("no material")
+
+
+def align_slots(raw_slots, ue_names):
+    """Line the manifest slots up with the slots of the imported mesh.
+
+    Returns, for each manifest slot, the index of its slot in the mesh, or None when Blender
+    left it out of the FBX (only a "no material" slot with no faces can be missing). Returns
+    None when the two lists cannot be lined up."""
+    result, j = [], 0
+    for raw in raw_slots:
+        ue_is_no_material = j < len(ue_names) and ue_names[j].strip().lower().startswith("no material")
+        if is_no_material(raw):
+            if ue_is_no_material:
+                result.append(j)
+                j += 1
+            else:
+                result.append(None)
+        else:
+            if j >= len(ue_names) or ue_is_no_material:
+                return None
+            result.append(j)
+            j += 1
+    return result if j == len(ue_names) else None
+
+
+def slot_names_of(mesh):
+    return [str(slot.material_slot_name) for slot in mesh.get_editor_property("static_materials")]
+
+
+def slot_mapping(mesh, slots, raw_slots):
+    """Mesh slot index of every plan slot (None: no such slot), or an error text.
+
+    Without the manifest's raw slots the mapping is the identity and the counts must match."""
+    names = slot_names_of(mesh)
+    if raw_slots is None:
+        if len(names) != len(slots):
+            return "the mesh has %d material slots, the plan %d" % (len(names), len(slots))
+        return list(range(len(slots)))
+    if len(raw_slots) != len(slots):
+        return "the manifest has %d slots, the plan %d" % (len(raw_slots), len(slots))
+    mapping = align_slots(raw_slots, names)
+    if mapping is None:
+        return "the mesh has %d material slots that do not line up with the %d of the manifest" % (
+            len(names), len(raw_slots))
+    return mapping
+
+
+def load_raw_slots(fbx_root):
+    """model (lower case, "/") -> its material_slots in the A3 manifest next to the FBX files."""
+    path = Path(fbx_root) / "models_manifest.json"
+    if not path.is_file():
+        return {}
+    rows = json.loads(path.read_text(encoding="utf-8")).get("models", [])
+    return {row["model"].replace("\\", "/").lower(): row["material_slots"] for row in rows}
+
+
+def assign_slots(mesh, slots, material_paths, problems, asset_path, raw_slots=None):
     """Put the material instance of every slot on the mesh, by index. Returns how many."""
-    count = len(mesh.get_editor_property("static_materials"))
-    if count != len(slots):
-        problems.append("%s: the mesh has %d material slots, the plan %d; nothing assigned"
-                        % (asset_path, count, len(slots)))
+    mapping = slot_mapping(mesh, slots, raw_slots)
+    if isinstance(mapping, str):
+        problems.append("%s: %s; nothing assigned" % (asset_path, mapping))
         return 0
     assigned = 0
     for index, key in enumerate(slots):
-        if key is None:
+        if key is None or mapping[index] is None:
             continue  # no material in the game data: the default material stays
         path = material_paths.get(key)
         material = unreal.load_asset(path) if path else None
         if material is None:
             problems.append("%s slot %d: material %s is not imported" % (asset_path, index, path or key))
             continue
-        mesh.set_material(index, material)
+        mesh.set_material(mapping[index], material)
         assigned += 1
     return assigned
 
 
-def import_meshes(meshes, fbx_root, material_paths, replace):
+def import_meshes(meshes, fbx_root, material_paths, replace, raw_slots_by_model=None):
     """Import every FBX at its planned asset path and assign its slots. Returns
     (imported, skipped, assigned slots, problems)."""
     library = unreal.EditorAssetLibrary
@@ -601,14 +663,15 @@ def import_meshes(meshes, fbx_root, material_paths, replace):
             if mesh is None:
                 problems.append("import failed for %s" % entry["asset_path"])
                 continue
-            assigned += assign_slots(mesh, entry["slots"], material_paths, problems, entry["asset_path"])
+            raw_slots = (raw_slots_by_model or {}).get(entry["model"].replace("\\", "/").lower())
+            assigned += assign_slots(mesh, entry["slots"], material_paths, problems, entry["asset_path"], raw_slots)
             library.save_asset(entry["asset_path"])
             imported += 1
         log("meshes %d of %d" % (min(start + MESH_BATCH, len(todo)), len(todo)))
     return imported, skipped, assigned, problems
 
 
-def check_meshes(meshes, material_paths):
+def check_meshes(meshes, material_paths, raw_slots_by_model=None):
     """Read a fixed-seed sample of meshes back: slot count, every slot's material, bounds."""
     rng = random.Random(20270102)
     problems = []
@@ -618,14 +681,16 @@ def check_meshes(meshes, material_paths):
         if mesh is None:
             problems.append("mesh %s is missing" % path)
             continue
-        if len(mesh.get_editor_property("static_materials")) != len(entry["slots"]):
-            problems.append("%s: wrong number of material slots" % path)
+        raw_slots = (raw_slots_by_model or {}).get(entry["model"].replace("\\", "/").lower())
+        mapping = slot_mapping(mesh, entry["slots"], raw_slots)
+        if isinstance(mapping, str):
+            problems.append("%s: %s" % (path, mapping))
             continue
         for index, key in enumerate(entry["slots"]):
-            if key is None:
+            if key is None or mapping[index] is None:
                 continue
             want = material_paths.get(key)
-            got = mesh.get_material(index)
+            got = mesh.get_material(mapping[index])
             if got is None or got.get_path_name().split(".")[0] != want:
                 problems.append("%s slot %d: material does not read back" % (path, index))
         extent = mesh.get_bounds().box_extent
@@ -754,10 +819,13 @@ def main(argv):
         log("material instances: %d created or updated, %d already there" % (created, skipped_m))
         problems += more + check_imports(textures, materials, options["master_root"])
         if with_meshes:
+            raw_slots = load_raw_slots(options["fbx_root"])
+            if not raw_slots:
+                log("warning: no usable models_manifest.json in --fbx-root; slots are matched by count only")
             done, skipped_s, assigned, mesh_problems = import_meshes(meshes, options["fbx_root"], paths,
-                                                                     options["replace"])
+                                                                     options["replace"], raw_slots or None)
             log("meshes: %d imported, %d already there, %d slots assigned" % (done, skipped_s, assigned))
-            problems += mesh_problems + check_meshes(meshes, paths)
+            problems += mesh_problems + check_meshes(meshes, paths, raw_slots or None)
         for problem in problems:
             log("PROBLEM " + problem)
         passed = passed and not problems
