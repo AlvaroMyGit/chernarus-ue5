@@ -30,7 +30,8 @@ only the order of the manifest identifies a slot). A `null` or unmatched slot ke
 material. With `--fbx-root`, `--limit N` takes the first N meshes and only the materials and
 textures they use. Blender leaves a "no material" slot out of the FBX when no face uses it, so a
 mesh can have fewer slots than the manifest: the slots are lined up in order, a missing "no
-material" slot is skipped (`align_slots`, which reads `models_manifest.json` from `--fbx-root`),
+material" slot is skipped (`align_slots`, with the raw slots that `load_raw_slots` reads from
+`models_manifest.json` in `--fbx-root`),
 and a mesh that still does not line up is reported and left unassigned. `--replace` re-imports a
 mesh in place. The read-back checks 25 meshes: slot count,
 the material of every slot, and a non-empty bounding box.
@@ -820,7 +821,7 @@ def main(argv):
         if with_meshes:
             raw_slots = load_raw_slots(options["fbx_root"])
             if not raw_slots:
-                log("warning: no models_manifest.json in --fbx-root; slots are matched by count only")
+                log("warning: no usable models_manifest.json in --fbx-root; slots are matched by count only")
             done, skipped_s, assigned, mesh_problems = import_meshes(meshes, options["fbx_root"], paths,
                                                                      options["replace"], raw_slots or None)
             log("meshes: %d imported, %d already there, %d slots assigned" % (done, skipped_s, assigned))
