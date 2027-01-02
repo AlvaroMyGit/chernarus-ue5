@@ -86,6 +86,13 @@ def read_output(output: Path, name: str):
     return json.loads((output / name).read_text(encoding="utf-8"))
 
 
+def make_symlink_or_skip(link: Path, target: Path, *, target_is_directory: bool = False):
+    try:
+        link.symlink_to(target, target_is_directory=target_is_directory)
+    except OSError:
+        pytest.skip("symlink creation is not available")
+
+
 def test_parse_preserves_raw_values_and_writes_all_schemas(tmp_path):
     source = make_source(tmp_path)
     output = tmp_path / "out"
@@ -437,8 +444,9 @@ def test_malformed_xml_is_an_error_naming_file_and_element(tmp_path, filename, o
     path.write_text(path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
     with pytest.raises(ValueError) as error:
         run_parse(source, tmp_path / "out", dry_run=True)
-    assert filename in str(error.value)
-    assert message in str(error.value)
+    error_message = str(error.value).replace("\\", "/")
+    assert filename in error_message
+    assert message in error_message
 
 
 @pytest.mark.parametrize(
@@ -702,7 +710,7 @@ def test_output_folder_refuses_symlink_and_folder_output(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(target, target_is_directory=True)
+    make_symlink_or_skip(link, target, target_is_directory=True)
     with pytest.raises(ValueError, match="unrecognized output directory"):
         run_parse(source, link, dry_run=True)
 
@@ -1041,7 +1049,7 @@ def test_verify_refuses_hard_link_and_symlink_to_input(tmp_path):
         run_verify_instances(instances, placements, output)
     assert instances.read_bytes() == before
     output.unlink()
-    output.symlink_to(instances)
+    make_symlink_or_skip(output, instances)
     with pytest.raises(ValueError, match="overwrite input"):
         run_verify_instances(instances, placements, output, dry_run=True)
     assert instances.read_bytes() == before
@@ -1119,7 +1127,7 @@ def test_verify_refuses_output_folder_and_symlink(tmp_path):
     output.rmdir()
     target = tmp_path / "target.json"
     target.write_text("{}", encoding="utf-8")
-    output.symlink_to(target)
+    make_symlink_or_skip(output, target)
     with pytest.raises(ValueError, match="output symlink"):
         run_verify_instances(instances, placements, output)
 
