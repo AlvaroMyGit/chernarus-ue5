@@ -65,7 +65,7 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 | # | Slice | Branch | Scope | Status |
 |---|---|---|---|---|
 | A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | det-sign (mirror) handling in `normalize_transform`, shard UE placements per World Partition cell, bump placements schema version, tests. Brief: `docs/briefs/A1-placements-hardening.md` | brief |
-| A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent) | todo |
+| A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | `types.xml`, `mapgroupproto.xml`, `mapgrouppos.xml` to validated JSON/CSV in `staging/cle/`, `classname_model_map.json`, `verify-instances` cross-check (stop and report below 95 percent). Brief: `docs/briefs/A2-cle-parsers.md` | brief |
 | A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`; brief still to write | todo |
 
 Order is A1 then A2. A1 is smaller and unblocks M1.
@@ -75,8 +75,7 @@ on review or blocked on a decision) and the human approver says so. The two
 must have disjoint file scopes: A1 touches `tools/01_extract/**` and the
 placements schema; A2 touches `tools/04_cle_parser/**`, `loot_*` schemas and
 its own tests. Neither edits `pyproject.toml` or `uv.lock` while the other
-branch is open, and A2's one `config.py` helper is requested from Claude, not
-written by Mistral. Both branches start from the same `main` SHA. If A1's
+branch is open. Both branches start from the same `main` SHA. If A1's
 review forces changes outside its scope, stop A2 and serialize.
 
 ### Track B: Claude
