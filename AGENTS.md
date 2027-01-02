@@ -27,6 +27,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 │   ├── 03_coord_transform/       # config.py: the only place for axes, scales and encodings
 │   ├── 04_cle_parser/            # Loot economy XML -> validated JSON
 │   ├── 05_materials/             # .rvmat/.paa -> materials.json and PNG (A4), import_plan.json for Unreal (A5)
+│   ├── hooks/                    # Local pre-push hook that blocks game files (see tools/hooks/README.md)
 │   ├── schemas/                  # JSON schemas for the pipeline outputs
 │   └── tests/                    # pytest, runs without game files and without Unreal
 ├── raw_data/                     # GITIGNORED: the user's own DayZ files and raw dumps
@@ -52,7 +53,7 @@ Keep the offline tools, the agent configuration and the Unreal Engine project se
 
 * **Python Version:** 3.11+ for standalone tools (use `uv` for fast virtual environments and dependency management); match UE5’s embedded Python interpreter (3.11 in UE 5.4+) for Editor scripts.
 * **Idempotency & Resumability:** Processing thousands of `.p3d` models and `.paa` textures takes hours. Every batch script must support `--dry-run`, `--tile NAME` or `--bbox minX minZ maxX maxZ` (for $1\text{ km} \times 1\text{ km}$ sandbox filtering), caching that falls back to a content hash, and multiprocessing where safe.
-* **Strict Schema Validation:** Every file the pipeline hands to UE5 (placement shards, landscape manifest, loot JSON, later `materials.json`) must be validated via `pydantic` or JSON Schema first.
+* **Strict Schema Validation:** Every file the pipeline hands to UE5 (placement shards, landscape manifest, loot JSON, `materials.json`, `import_plan.json`) must be validated via `pydantic` or JSON Schema first.
 
 ### Unreal Engine 5 C++ (`Source/`)
 

@@ -11,7 +11,7 @@ it. Last reviewed: 2027-01-02, `main` at `b14268c`.
 | Milestone | Done when | Needs |
 |---|---|---|
 | **M1: Cherno sandbox, placeholders** | 253x253 Landscape plus every Cherno-tile placement as a cube at the right position, orientation and height, checked at the firehouse | sharded placements, Landscape import script |
-| **M2: Real meshes** | Cherno buildings and props render with textures | batch model and texture conversion (A3), mesh-axis contract |
+| **M2: Real meshes** | Cherno buildings and props render with textures | batch model conversion (A3), material and texture conversion (A4, A5), asset import (B8), mesh-axis contract |
 | **M3: Virtual loot** | Loot spawns near a player from CLE data, despawns when they leave | CLE parsers, loot subsystem |
 | **M4: Survival loop** | Inventory, movement and survival stats work under `Net PktLag=100` | M1 plus Phase 5 C++ |
 
@@ -30,6 +30,7 @@ riskiest item; its spike (B3) proved the conversion route on one model.
 | `.vibe/**` | Mistral | Claude reviews |
 | `AGENTS.md`, `COLLABORATION.md`, `README.md`, this file | Claude | Antigravity reviews; request changes in a PR note |
 | `tools/01_extract/**`, `tools/schemas/**` | Mistral | Claude reviews |
+| `tools/05_materials/**` | Mistral (A4, A5); Claude fixes are separate commits | Claude reviews; Antigravity reviews Claude's fixes |
 | `tools/02_blender_convert/**`, `tools/04_cle_parser/**` | Mistral | Claude reviews |
 | `tools/tests/**` | author of the code under test | |
 | `tools/pyproject.toml`, `tools/uv.lock` | whoever adds the dependency | serialize; do not edit in parallel |
@@ -48,7 +49,7 @@ and a note in the PR.
 .wrp ──01_extract──► placements shards (JSON) ──► UE assemble_world.py   (Claude)
 .wrp ──01_extract──► terrain NPY/PNG ──landscape──► .r16 + manifest ──► UE import   (Claude)
 loot economy XML ──04_cle_parser──► loot JSON ──► UE loot subsystem   (Claude)
-.p3d ──02_blender_convert──► FBX + materials.json ──► UE import_assets.py   (Claude)
+.p3d ──02_blender_convert──► FBX + models manifest ──05_materials (.rvmat, .paa)──► materials.json + PNG + import_plan.json ──► UE import_assets.py   (Claude)
 ```
 
 Rules for the contracts:
@@ -77,8 +78,8 @@ Status: `todo`, `brief`, `wip`, `review`, `done`, `blocked`.
 |---|---|---|---|---|
 | A1 | Placements hardening | `vibe/placements-hardening-dbc11f` | mirrored objects, scale axis order, 480 m placement shards with an index. Described in `docs/briefs/A1-placements-hardening.md` | done (PR 12) |
 | A2 | CLE parsers | `vibe/cle-parsers-dbc11f` | the five loot economy XML files to validated JSON, and `verify-instances`, which checks loot positions against the placed objects. Brief: `docs/briefs/A2-cle-parsers.md` | done (PR 14, PR 15) |
-| A3 | p3d/paa conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.paa` to PNG, rvmat to `materials.json`. Brief: `docs/briefs/A3-blender-convert.md`. Geometry only, textures and materials are A4 | done (PR 19). 700 of 703 Cherno models convert; the 3 failures are tents with an empty first LOD. Bounding centre subtracted (`docs/contracts/mesh_axes.md`) |
-| A4 | Materials and textures | `vibe/materials-textures-dbc11f` | `.paa` to PNG, `.rvmat` to `materials.json`, `_co`/`_nohq`/`_smdi` remapped to BaseColor, Normal and ORM (AGENTS.md section 5). Brief: `docs/briefs/A4-materials-textures.md`. Offline files only. Result on the Cherno tile: 1,031 materials (one per slot texture and rvmat), 2,636 of 2,669 textures convert, 982 materials with a real base colour (round 2 made the model's slot texture the colour source). Channel layouts of `_nohq`/`_smdi` still to check in the editor. Round 3 (PRs 29, 30) added plain slot-only materials (`<texture>|-` keys, `materials.json` v2): 1,094 materials, 2,715 of 2,717 textures convert. Round 4 (PRs 33, 34) decodes the generated `ca` colours of glass and lights, which took 56 slots off the unmatched list | done (PR 25, rounds 3 and 4: PRs 29, 30, 33, 34) |
+| A3 | p3d conversion | `vibe/blender-convert-dbc11f` | after the B3 spike: headless Blender batch with the DayZ Object Builder add-on, `.p3d` to FBX and a models manifest. Brief: `docs/briefs/A3-blender-convert.md`. Geometry only, textures and materials are A4 | done (PR 19). 700 of 703 Cherno models convert; the 3 failures are tents with an empty first LOD. Bounding centre subtracted (`docs/contracts/mesh_axes.md`) |
+| A4 | Materials and textures | `vibe/materials-textures-dbc11f` | `.paa` to PNG, `.rvmat` to `materials.json`, `_co`/`_nohq`/`_smdi` remapped to BaseColor, Normal and ORM (AGENTS.md section 5). Brief: `docs/briefs/A4-materials-textures.md`. Offline files only. Result on the Cherno tile: 1,031 materials (one per slot texture and rvmat), 2,636 of 2,669 textures convert, 982 materials with a real base colour (round 2 made the model's slot texture the colour source). Channel layouts of `_nohq`/`_smdi` still to check in the editor. Round 3 (PRs 29, 30) added plain slot-only materials (`<texture>|-` and `const:...|-` keys): 1,094 materials, 2,715 of 2,717 textures convert. Round 4 (PRs 33, 34) decodes the generated `ca` colours of glass and lights, which took 56 slots off the unmatched list | done (PR 25, rounds 3 and 4: PRs 29, 30, 33, 34) |
 | A5 | Unreal import plan | `vibe/import-plan-dbc11f` | `import_plan.json`: textures, material instances and per-mesh slot lists (by index) from the A3 and A4 outputs, validated, Unreal-free. Brief: `docs/briefs/A5-import-plan.md`. Result on the Cherno tile with round 3: 1,336 textures, 1,094 materials, 700 meshes, 1,937 slots, of which 153 (7.9%) have no material (56 generated colours, fixed by round 4, and 97 slots whose texture is in an archive not unpacked yet) | done (PR 28) |
 
 ### Track B: Claude
@@ -201,7 +202,7 @@ install or update.
 ## Known open risks
 
 - Bulk `.p3d` conversion is proven on the Cherno tile only (700 of 703 models,
-  first LOD only, no materials). The full map has thousands more models and
+  first LOD only; materials come from A4 to B8 and are built for that tile too). The full map has thousands more models and
   needs the same archives unpacked (about 8 GB for the Cherno tile's 26).
 - The full-map Landscape has no textures, roads or water yet, and its 81 proxies are
   always loaded (`--streamed` switches that off). Decide streaming when object
