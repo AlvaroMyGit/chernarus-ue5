@@ -18,6 +18,8 @@
 *.[fF][bB][xX]
 *.[rR]16
 *.[nN][pP][yY]
+*.[bB][iI][sS][iI][gG][nN]
+*.[bB][iI][kK][eE][yY]
 
 # Unreal assets and maps, in every folder, because most are built from game
 # data. For an asset of our own that should be shared, add a "!path" exception.
