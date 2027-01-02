@@ -28,7 +28,9 @@ What it does
 The last log line is ``RESULT PASS`` or ``RESULT FAIL``.
 """
 
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import unreal
@@ -82,19 +84,45 @@ def split_path(asset_path):
     return folder, name
 
 
+def png_width(path):
+    """Width of a PNG read from its header (the engine's Python has no imaging library)."""
+    with open(path, "rb") as handle:
+        header = handle.read(24)
+    if header[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG file: %s" % path)
+    return int.from_bytes(header[16:20], "big")
+
+
 def import_texture(mosaic, asset_path):
     folder, name = split_path(asset_path)
+    # The engine's importer treats files such as ground_color_4096.png and ground_color_8192.png that sit side
+    # by side as numbered image tiles of one texture (a 4-digit number at the end of the name) and imports them
+    # as blocks of one texture: the result was the 4096 px picture. So the mosaic is copied alone into a
+    # fresh folder under a neutral name, and a texture left from an earlier import is deleted first.
+    old = unreal.load_asset(asset_path)
+    if old is not None:
+        unreal.EditorAssetLibrary.delete_loaded_asset(old)
+    staging = tempfile.mkdtemp(prefix="ground_import_")
+    source = Path(staging) / "groundcolor.png"
+    shutil.copyfile(str(Path(mosaic)), str(source))
     task = unreal.AssetImportTask()
-    task.set_editor_property("filename", str(Path(mosaic)))
+    task.set_editor_property("filename", str(source))
     task.set_editor_property("destination_path", folder)
     task.set_editor_property("destination_name", name)
     task.set_editor_property("automated", True)
     task.set_editor_property("replace_existing", True)
     task.set_editor_property("save", False)
-    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    try:
+        unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     texture = unreal.load_asset(asset_path)
     if texture is None:
         raise RuntimeError("the mosaic could not be imported as %s" % asset_path)
+    wanted = png_width(mosaic)
+    if texture.blueprint_get_size_x() != wanted or texture.blueprint_get_size_y() != wanted:
+        raise RuntimeError("the texture is %d x %d but the mosaic is %d x %d" % (
+            texture.blueprint_get_size_x(), texture.blueprint_get_size_y(), wanted, wanted))
     texture.set_editor_property("virtual_texture_streaming", True)
     texture.set_editor_property("srgb", True)
     texture.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
