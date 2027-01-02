@@ -13,8 +13,8 @@ Tools that read map, terrain and loot data from **your own copy of DayZ**, and U
 | Models (`.p3d`) to FBX | works, 700 of 703 Chernogorsk models (headless Blender, needs the DayZ Object Builder add-on) |
 | Textures and materials (`.paa`, `.rvmat`) to PNG and a `materials.json` | works on the Chernogorsk tile: base colour, normal and packed ORM maps |
 | The world in UE5: one instanced-mesh actor per placement shard | works for the Chernogorsk tile, with real meshes |
-| An import plan for Unreal (`import_plan.json`): textures, material instances and mesh slots | in review (PR 28); covers 92% of the Chernogorsk tile's mesh slots, the rest need a model-side fix |
-| Master materials, textures and material instances in UE5 | the three master materials work; importing the textures and instances from the plan passes on a 40-material slice but is not merged yet; importing the meshes is next |
+| An import plan for Unreal (`import_plan.json`): textures, material instances and mesh slots | works; covers 92% of the Chernogorsk tile's mesh slots, the rest need a model-side fix |
+| Master materials, textures and material instances in UE5 | the three master materials work; importing the textures and instances from the plan works (checked on a 40-material slice); importing the meshes is next |
 | Loot economy files to validated JSON | works |
 | Loot spawning, inventory, movement, survival | not built yet |
 
@@ -27,7 +27,7 @@ What you do not get yet: textures on the terrain, roads, water, and the objects 
   - [02_blender_convert](tools/02_blender_convert/README.md) — `.p3d` to FBX
   - `03_coord_transform` — the only place for axes, scales and height encodings
   - [04_cle_parser](tools/04_cle_parser/README.md) — loot economy files
-  - [05_materials](tools/05_materials/README.md) — `.paa` and `.rvmat` to PNG and `materials.json` (the Unreal import plan is in PR 28, not merged yet)
+  - [05_materials](tools/05_materials/README.md) — `.paa` and `.rvmat` to PNG and `materials.json`, then the Unreal import plan (`import_plan.py`)
 - `ChernarusUE5/` — UE5 C++ project; editor scripts in `Content/Python/`
 - `docs/` — work plan, briefs, contracts (`mesh_axes.md`, `ue_asset_paths.md`) and test results
 - `raw_data/` — your own game files (ignored by Git)
@@ -52,7 +52,7 @@ The editor scripts in `ChernarusUE5/Content/Python/` each start with a usage not
 - `build_full_terrain.py` — the whole island as a World Partition level (`/Game/Maps/Chernarus_Full`)
 - `import_landscape.py` — a sandbox-tile Landscape with an exact read-back check
 - `assemble_world.py` — placement shards as instanced meshes
-- `import_assets.py` — the three master materials. Importing textures and material instances from an import plan (`--plan`, `--png-root`, `--limit`, `--dry-run`) is in PR 32 and not merged yet.
+- `import_assets.py` — the three master materials, then the textures and material instances of an import plan (`--plan`, `--png-root`, `--limit`, `--dry-run`, `--replace`)
 
 ## Working on this project
 
