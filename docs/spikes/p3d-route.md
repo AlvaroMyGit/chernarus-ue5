@@ -1,97 +1,82 @@
-# Spike B3: p3d, paa and rvmat route (in progress)
+# B3: converting models, textures and materials
 
-Date: 2026-12-31. Test asset: `dz\structures\residential\sheds\shed_m1.p3d`
-(unpacked from `structures_residential.pbo`). Outputs live in the gitignored
-`staging/spike_p3d/`.
+Done, merged in PR 11. **The route works from start to finish for one model.**
+The batch version is slice A3.
 
-## Results so far
+Measured on 2026-12-31, on the Windows machine, with
+`dz\structures\residential\sheds\shed_m1.p3d` from
+`structures_residential.pbo`. Everything ran without a window. Outputs stay in
+the ignored `staging/spike_p3d/`.
+
+## The route
 
 | Step | Tool | Result |
 |---|---|---|
-| Unpack PBO | `DayZ Tools\Bin\PboUtils\BankRev.exe -f <dest> <pbo>` | Works. 861 MB PBO gave 2,214 files (301 `.p3d`, 1,355 `.paa`, 555 `.rvmat`) in about a minute. |
-| `.paa` to PNG | `DayZ Tools\Bin\ImageToPAA\ImageToPAA.exe <src.paa> <dst.png>` | Works (`hutch_001_co.paa` to 1024x1024 RGBA PNG). No special arguments. |
-| `.rvmat` to text | `DayZ Tools\Bin\CfgConvert\CfgConvert.exe -txt -dst <dst> <src>` | Works. Source files are rapified (`raP`); output is plain config text with `Stage1..N` texture paths. |
-| `.p3d` format | header read (first 8 bytes: magic `ODOL` in bytes 0 to 3, little-endian version `38 00 00 00` = 56 in bytes 4 to 7; both fields read on all 301 files) | **All 301 models are `ODOL` v56 (binarized).** Blender cannot import ODOL. |
-| `.p3d` to mesh | Blender 5.3.1 headless plus DayZ Object Builder add-on v5.1.2 | Works for ODOL v56. See Result below. |
-| FBX into UE 5.4 | `AssetImportTask`, headless | Works; axis fix needed (`docs/contracts/mesh_axes.md`). |
+| Unpack the `.pbo` | `DayZ Tools\Bin\PboUtils\BankRev.exe -f <dest> <pbo>` | 861 MB gave 2,214 files (301 `.p3d`, 1,355 `.paa`, 555 `.rvmat`) in about a minute |
+| `.p3d` to mesh | Blender 5.3.1 with the DayZ Object Builder add-on v5.1.2 | 509 vertices, 290 faces, 2 UV layers, 2 materials |
+| Turn the mesh | bake -90 degrees about Blender Z, see [`mesh_axes.md`](../contracts/mesh_axes.md) | needed, the FBX axis options have no effect |
+| FBX into UE 5.4 | `AssetImportTask` | 2 sections, 333 triangles, bounds match the axis rule exactly |
+| `.paa` to PNG | `DayZ Tools\Bin\ImageToPAA\ImageToPAA.exe <src.paa> <dst.png>` | 1024x1024 RGBA |
+| `.rvmat` to text | `DayZ Tools\Bin\CfgConvert\CfgConvert.exe -txt -dst <dst> <src>` | the source is rapified (`raP`, a binary form); the result is plain text with `Stage1..N` texture paths |
 
-Flags:
-- `ImageToPAA.exe` returned an empty exit code under `Start-Process`; judge it by the output file, not the exit code.
-- The unpack wrapper in `tools/01_extract/external.py` expects Mikero's `pboExtract`; for this route it should accept `BankRev.exe` (command template `BankRev.exe -f {output} {input}`).
-- Materials use the `Super` shader with texture stages (`_nohq` normal, `_mc` macro, `_as` ambient shadow, procedural `SMDI`). Base colour (`_co`) is bound in the model's faces, not the rvmat, so it can only be read once geometry is readable.
+## About the files
 
-## ODOL geometry
+- All 301 models in that archive are `ODOL` version 56, the compiled form. The
+  first 4 bytes say `ODOL`, the next 4 hold the version (little-endian).
+  Blender cannot read it by itself, and neither can Object Builder 2.3.0 from
+  DayZ Tools, which shows only a bounding box. The Blender add-on can.
+- Materials use the `Super` shader with texture stages: `_nohq` normal, `_mc`
+  macro, `_as` ambient shadow, and a procedural `SMDI`. The base colour (`_co`)
+  is bound to the model's faces, not to the `.rvmat`.
+- Texture references are relative `dz\...` paths, so they can be looked up in
+  the unpacked folder without a P: drive.
 
-**DayZ Tools Object Builder 2.3.0: rejected.** Opening `shed_m1.p3d` gives
-"Unable to load binarized version of the P3D. Mesh loaded into the editor is
-only known bounding box". It refuses to save too. This route is closed.
+## The Blender add-on
 
-### Candidate tools (vetted from their repositories, nothing downloaded)
+[SXDIST/DayZObjectBuilder](https://github.com/SXDIST/DayZObjectBuilder) v5.1.2,
+GPL-3.0, needs Blender 4.4 or newer and reads versions 53 to 56. File `DZObjectBuilder-v5.1.2.zip`, SHA-256
+`97a902f62717713f21a2f25e157471f70ca0704377b243ee7805bfbb2b5eef1d`.
 
-| Tool | Reads v56 | License | Notes |
-|---|---|---|---|
-| [SXDIST/DayZObjectBuilder](https://github.com/SXDIST/DayZObjectBuilder) (Blender add-on, Python) | yes (53 to 56) | GPL-3.0 | Blender 4.4+. Direct ODOL import, `tools/debinarize_mod.py` for batch to MLOD plus rebuilt `model.cfg`, PAA import. 1 MB zip, readable source. Active (v5.1.2, 2026-11-02). **Preferred.** |
-| [MoriNoAkuma/P3DForge](https://github.com/MoriNoAkuma/P3DForge) (C#) | claims 53 to 56 | MIT | 55-60 MB prebuilt exe from a one-star repo; OBJ and FBX export. Fallback. |
-| [smgks/objectbuilderqt](https://github.com/smgks/objectbuilderqt) (C++) | claims v56 | none stated | README says it was reconstructed from the shipped `ObjectBuilder.exe` by reverse engineering; no license, no releases. Avoid. |
-| [jmhobbs/p3d-tools](https://github.com/jmhobbs/p3d-tools) (Go) | v6 and v7 only | none stated | Not for DayZ v56. |
+- The source was reviewed: no network modules, one `subprocess` call that runs
+  `CfgConvert`, and it deletes only its own temporary files.
+- It is never copied into this repository. It lives in `external/`, which Git
+  ignores, at `external/dzob-v5.1.2/blender_scripts/addons/DZObjectBuilder`.
+- Start Blender with `BLENDER_USER_SCRIPTS` pointing at that `blender_scripts`
+  folder, which leaves your own Blender profile alone. Then run
+  `bpy.ops.preferences.addon_enable(module="DZObjectBuilder")`. Calling
+  `register()` directly does not work, because its preferences must exist.
+- Import with `bpy.ops.dzob.import_p3d(filepath=..., first_lod_only=True)`.
+- Its README asks people not to use it to take other people's work. Here it is
+  used on game files the user owns, and nothing converted is shared
+  (`AGENTS.md` section 1). Check each tool's terms before using it.
 
-The SXDIST README asks users not to use ODOL import to take other people's
-work. Our use is private reference and rebuild work on locally installed game
-files; nothing extracted or converted is committed or redistributed
-(`AGENTS.md` section 1).
+Fallback if it stops working:
+[MoriNoAkuma/P3DForge](https://github.com/MoriNoAkuma/P3DForge) (MIT, claims to
+read version 56, exports FBX; not tried). Two others were ruled out:
+`smgks/objectbuilderqt` states no license and describes itself as reverse
+engineered, and `jmhobbs/p3d-tools` reads only old versions.
 
-Earlier unverified leads from a web search:
-- `jmhobbs/odol` on GitHub: ODOL to MLOD, documented for older versions (6, 7); v56 unconfirmed.
-- ODOL Explorer (Bohemia community wiki): views ODOL and saves MLOD; old.
-- Mikero's tools (DeP3d): the wiki says it does not reverse ODOL to MLOD.
-- Own reader: the ODOL layout is documented on the Bohemia community wiki; a v56 reader would be a Python parser slice.
+## Traps
 
-Licensing: debinarizers are sometimes contested. Check each tool's terms before
-use. This project is personal R&D on locally owned game files and nothing
-extracted is committed.
+- Blender's startup scene contains a cube. Delete it, or it ends up in the FBX.
+- `first_lod_only=True` imports "Resolution 1" only.
+- Proxy objects are placeholders for other models. Skip them on export
+  ([`mesh_axes.md`](../contracts/mesh_axes.md)).
+- `ImageToPAA.exe` returned an empty exit code under `Start-Process`. Judge it
+  by the output file.
+- Unreal's `-ExecCmds` splits on commas. Run a script file and end with
+  `QUIT_EDITOR`.
+- `extract.py unpack` looks for Mikero's `pboExtract` by default. It accepts
+  BankRev through `--extractor-cmd`, see
+  [`tools/01_extract/README.md`](../../tools/01_extract/README.md). That
+  combination has not been run yet.
 
-## Result: the route works end to end for one model
+## To decide in slice A3
 
-Pipeline proven on `shed_m1.p3d` (all headless except the one-time review):
-
-1. `BankRev.exe -f <dest> <pbo>` unpacks the PBO.
-2. Blender 5.3.1 headless with the DayZ Object Builder add-on v5.1.2
-   (`DZObjectBuilder-v5.1.2.zip`, SHA-256
-   `97a902f62717713f21a2f25e157471f70ca0704377b243ee7805bfbb2b5eef1d`,
-   GPL-3.0, source reviewed: no network modules, one `subprocess` call that runs
-   `CfgConvert`, `os.remove` only on its own temp files) imports the ODOL v56
-   file with `bpy.ops.dzob.import_p3d(filepath=..., first_lod_only=True)`.
-   Result: 509 vertices, 290 faces, 2 UV layers, 2 materials named after the
-   source textures and rvmat (`shed_m01_wall_co.paa`, `shed_m01_roof_co.paa`,
-   `shed_m01_int_multi.rvmat`).
-3. Bake the -90 degree Z rotation (see `docs/contracts/mesh_axes.md`) and
-   export FBX.
-4. UE imports the FBX: 2 sections, 333 triangles, bounds match the rule exactly.
-5. Textures: `ImageToPAA.exe` converts each `.paa` to PNG; `CfgConvert -txt`
-   converts each `.rvmat` to text with its texture stages.
-
-How the add-on was run without touching the user Blender profile: the reviewed
-source was copied to `external/dzob-v5.1.2/blender_scripts/addons/DZObjectBuilder`
-and Blender was started with `BLENDER_USER_SCRIPTS` pointing there, then
-`bpy.ops.preferences.addon_enable(module="DZObjectBuilder")`. The add-on cannot
-be `register()`ed directly; it needs to be enabled so its preferences exist.
-
-Gotchas:
-- Blender's factory startup scene contains a default Cube; delete it before
-  export or it ends up in the FBX.
-- `first_lod_only=True` imports "Resolution 1" only. Other LODs, shadow and
-  geometry LODs are separate decisions for slice A3.
-- Task-level quoting: UE `-ExecCmds` splits on commas; run a script file and
-  end with `QUIT_EDITOR`.
-
-## Decision for slice A3
-
-Use headless Blender plus the DayZ Object Builder add-on (kept under
-`external/`, never vendored into the repo), `BankRev`, `ImageToPAA` and
-`CfgConvert`. The add-on also ships `tools/debinarize_mod.py` for whole-mod
-conversion; evaluate it against the Blender route when A3 is briefed.
-
-Still to settle before A3: LOD policy, material mapping from rvmat stages to UE
-materials (`_co`, `_nohq`, `_smdi`, `_mc`, `_as`), proxies, and the P: drive
-path assumptions inside the rvmat texture references (they are relative
-`dz\...` paths, so a lookup against the unpacked tree works without a P: drive).
+- Which LODs, collision and shadow meshes to keep.
+- How the `.rvmat` stages (`_co`, `_nohq`, `_smdi`, `_mc`, `_as`) map to UE
+  materials.
+- What to do with proxies.
+- Whether the add-on's `tools/debinarize_mod.py`, which converts a whole mod to
+  the editable MLOD form and rebuilds `model.cfg`, is better than importing model
+  by model.

@@ -1,30 +1,50 @@
 # Chernarus UE5
 
-Automated data-engineering pipeline and Unreal Engine 5 (C++ / Python) source code to rebuild the ~225 km² Chernarus map and DayZ-inspired survival mechanics in UE 5.4+.
+Tools that read map, terrain and loot data from **your own copy of DayZ**, and Unreal Engine 5 code that rebuilds the 15 km x 15 km Chernarus map and DayZ-inspired survival mechanics from it. Target engine: UE 5.4.
 
-> **Legal scope:** Personal / experimental R&D only. All proprietary Bohemia Interactive assets (`.pbo`, `.wrp`, `.p3d`, `.paa`, `.rvmat`, `.xml`) are external inputs kept in `raw_data/` (gitignored) and must never be committed, uploaded, or redistributed.
+> **No game content here.** This repository shares tools only. You need your own game files, and everything made from them stays on your machine, in folders that Git ignores. Never commit, upload or redistribute DayZ files or anything converted from them. This project is not affiliated with or endorsed by Bohemia Interactive.
 
-See [AGENTS.md](AGENTS.md) for the full architecture, directory layout, coordinate specs, phased roadmap, and agent guardrails.
-Three agents work here: Claude, Mistral Vibe and Antigravity. See [COLLABORATION.md](COLLABORATION.md) for roles, branches and reviews, [docs/WORKPLAN.md](docs/WORKPLAN.md) for who builds what and the to-do list, and the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
+## What works today
+
+| Part | State |
+|---|---|
+| Object placements from the map file (`.wrp`) to UE5 coordinates | works on sandbox tiles; on the full map only the counts have been run |
+| Terrain export and UE5 Landscape import | works for a sandbox tile, checked in UE 5.4 |
+| Loot economy files to validated JSON | works |
+| Models and textures | route proven on one model, batch converter not built yet |
+| Building the world in UE5 from the placements | not built yet |
+| Loot spawning, inventory, movement, survival | not built yet |
+
+[docs/WORKPLAN.md](docs/WORKPLAN.md) has the detailed status and the to-do list.
 
 ## Structure
 
-- `tools/` — offline Python extraction & conversion pipeline (uv, Python 3.11+)
-- `raw_data/` — gitignored extracted DayZ raw files and sandbox data
-- `staging/` — gitignored converted FBX, ORM textures, heightmaps, JSON manifests
-- `ChernarusUE5/` — UE5 C++ project root (World Partition, inventory, character, GAS modules)
-- `.vibe/` — Mistral Vibe project settings and TOML subagents
+- `tools/` — offline Python pipeline (uv, Python 3.11+)
+  - [01_extract](tools/01_extract/README.md) — placements, terrain and Landscape export
+  - [04_cle_parser](tools/04_cle_parser/README.md) — loot economy files
+- `ChernarusUE5/` — UE5 C++ project
+- `docs/` — work plan, briefs, contracts and test results
+- `raw_data/` — your own game files (ignored by Git)
+- `staging/` — everything converted from them (ignored by Git)
 
 ## Getting started
 
+The tests need neither game files nor Unreal Engine:
+
 ```bash
-# Python pipeline
 cd tools
 uv sync
 uv run pytest
-
-# UE5 C++: generate project files and compile with UnrealBuildTool
-#   ChernarusUE5Editor Win64 Development
 ```
 
-Batch jobs must support `--dry-run` / `--sandbox` / `--bbox` and be validated against the 1 km × 1 km sandbox tile before any full-map run.
+Then follow the README of the tool you want to run. Try every command on one 1 km x 1 km tile, and with `--dry-run`, before a full-map run.
+
+To build the Unreal project, generate the project files and compile the `ChernarusUE5Editor` target (`Win64 Development`) with UE 5.4. `ChernarusUE5/Content/Python/import_landscape.py` then imports the terrain; its first lines explain how to run it.
+
+## Working on this project
+
+Three agents work here: Claude, Mistral Vibe and Antigravity. [AGENTS.md](AGENTS.md) has the architecture and coding rules, and [COLLABORATION.md](COLLABORATION.md) the roles, branches and reviews.
+
+## License
+
+The code is under the [MIT license](LICENSE). The license does not cover DayZ or any other Bohemia Interactive content.

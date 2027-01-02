@@ -1,8 +1,35 @@
-# Raw and staged data (proprietary Bohemia assets — never commit)
-raw_data/*
-!raw_data/.gitkeep
-staging/*
-!staging/.gitkeep
+# Raw and staged data (proprietary Bohemia assets — never commit).
+# The ** forms also cover a folder created in the wrong place, such as
+# tools/staging/ when a command is run with the wrong relative path.
+**/raw_data/*
+!/raw_data/.gitkeep
+**/staging/*
+!/staging/.gitkeep
+
+# Game files and files converted from them, wherever they end up. Git compares
+# letter case on Linux, so each pattern accepts both (model.p3d and MODEL.P3D).
+# Not covered: game .xml, and .png or .json files converted from game files.
+# Keep those in raw_data/ and staging/.
+*.[pP][bB][oO]
+*.[wW][rR][pP]
+*.[pP]3[dD]
+*.[pP][aA][aA]
+*.[rR][vV][mM][aA][tT]
+*.[fF][bB][xX]
+*.[rR]16
+*.[nN][pP][yY]
+
+# Unreal assets and maps, in every folder, because most are built from game
+# data. For an asset of our own that should be shared, add a "!path" exception.
+*.[uU][aA][sS][sS][eE][tT]
+*.[uU][mM][aA][pP]
+ChernarusUE5/Content/DataTables/*
+!ChernarusUE5/Content/DataTables/.gitkeep
+ChernarusUE5/Content/Maps/*
+!ChernarusUE5/Content/Maps/.gitkeep
+
+# Outside tools, such as the Blender add-on (GPL-3.0, never part of this repo)
+/external/
 
 # Unreal Engine
 ChernarusUE5/Intermediate/

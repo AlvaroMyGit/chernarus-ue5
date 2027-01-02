@@ -1,4 +1,6 @@
 # Project-level Mistral Vibe settings for Chernarus UE5.
-# Guardrail rules are defined in AGENTS.md section 6.
+# Vibe 3.2.10 ignores this key in a project file and says so at startup. It is
+# kept as a statement of intent. Pass --approval-policy on the command line, as
+# COLLABORATION.md shows. The safety rules are in AGENTS.md section 6.
 
 default_approval_policy = "ask"
