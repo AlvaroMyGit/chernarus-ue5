@@ -103,6 +103,19 @@ class SurveySlot(ContractModel):
         return [canonical_model_path(value) for value in values]
 
 
+class SurveySlotOnly(SurveySlot):
+    """A resolved slot colour whose material has no usable rvmat."""
+
+    ambiguous: bool = False
+    candidates: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+
+    @field_validator("candidates")
+    @classmethod
+    def _candidates(cls, values: list[str]) -> list[str]:
+        return [canonical_path(value, suffix=".paa") for value in values]
+
+
 class SurveyEntry(ContractModel):
     game_path: str
     shader: Optional[str]
@@ -200,6 +213,8 @@ class SurveyCounts(ContractModel):
     slot_textures: int = Field(default=0, ge=0)
     missing_slot_textures: int = Field(default=0, ge=0)
     ambiguous_slot_textures: int = Field(default=0, ge=0)
+    slot_only: int = Field(default=0, ge=0)
+    slot_only_constants: int = Field(default=0, ge=0)
 
 
 class Survey(ContractModel):
@@ -209,6 +224,7 @@ class Survey(ContractModel):
     rvmats: list[SurveyEntry]
     missing_rvmats: list[SurveyMissing]
     missing_slot_textures: list[SurveyMissingSlotTexture] = Field(default_factory=list)
+    slot_only: list[SurveySlotOnly] = Field(default_factory=list)
     slot_issues: list[SurveySlotIssue]
     no_material: list[str]
     empty_slots: list[str] = Field(default_factory=list)
@@ -221,7 +237,10 @@ class Survey(ContractModel):
     @model_validator(mode="after")
     def _counts_match(self):
         expected = _survey_counts(
-            self.rvmats, self.missing_rvmats, self.missing_slot_textures
+            self.rvmats,
+            self.missing_rvmats,
+            self.missing_slot_textures,
+            self.slot_only,
         )
         if self.counts != expected:
             raise ValueError("survey counts do not match its entries")
@@ -266,6 +285,7 @@ def _survey_counts(
     entries: Sequence[SurveyEntry],
     missing: Sequence[SurveyMissing],
     missing_slot_textures: Sequence[SurveyMissingSlotTexture] = (),
+    slot_only: Sequence[SurveySlotOnly] = (),
 ) -> SurveyCounts:
     shaders: Counter[str] = Counter(entry.shader or "unknown" for entry in entries)
     textures = {
@@ -281,11 +301,14 @@ def _survey_counts(
         for slot in entry.slots
         if slot.texture is not None
     }
+    slot_textures.update(
+        record.texture for record in slot_only if record.texture is not None
+    )
     # As with rvmat ambiguity, count affected chosen rows rather than candidates.
     ambiguous_slot_rows = sum(
         any(note.startswith("ambiguous slot texture ") for note in entry.notes)
         for entry in entries
-    )
+    ) + sum(record.ambiguous for record in slot_only)
     return SurveyCounts(
         rvmats=len(entries),
         by_shader=dict(sorted(shaders.items())),
@@ -296,6 +319,8 @@ def _survey_counts(
         slot_textures=len(slot_textures),
         missing_slot_textures=len(missing_slot_textures),
         ambiguous_slot_textures=ambiguous_slot_rows,
+        slot_only=len(slot_only),
+        slot_only_constants=sum(record.constant is not None for record in slot_only),
     )
 
 
@@ -664,6 +689,26 @@ def _base_slots(base: dict[str, Any]) -> list[SurveySlot]:
     ]
 
 
+def _slot_only_records(
+    usage: dict[tuple[str, Any], dict[str, Any]],
+) -> list[SurveySlotOnly]:
+    ordered = sorted(
+        usage.items(), key=lambda item: (item[0][0], str(item[0][1]))
+    )
+    return [
+        SurveySlotOnly(
+            texture=record["texture"],
+            constant=record["constant"],
+            slot_names=sorted(record["slot_names"]),
+            models=sorted(record["models"]),
+            ambiguous=record["ambiguous"],
+            candidates=sorted(record["candidates"]),
+            notes=sorted(record["notes"]),
+        )
+        for _identity, record in ordered
+    ]
+
+
 def _entry_from_parsed(
     base: dict[str, Any], parsed: Any, *, text: Optional[str]
 ) -> SurveyEntry:
@@ -733,6 +778,7 @@ def run_survey(
         rows = _filter_slots(rows, only, index)
     existing = _existing_survey(output)
     usages: dict[str, dict[str, Any]] = {}
+    slot_only_usage: dict[tuple[str, Any], dict[str, Any]] = {}
     missing_usage: dict[str, dict[str, Any]] = {}
     missing_slot_usage: dict[str, dict[str, Any]] = {}
     no_material: set[str] = set()
@@ -781,17 +827,59 @@ def run_survey(
                     )
                 )
 
-            if not slot.rvmat:
-                continue
-            lookup = index.lookup(slot.rvmat, row.model)
-            if lookup.chosen is None or lookup.game_path is None:
-                key = slot.rvmat.casefold()
-                record = missing_usage.setdefault(
-                    key,
-                    {"rvmat": slot.rvmat.lower(), "models": set(), "notes": {"missing rvmat"}},
+            is_default_rvmat = bool(
+                slot.rvmat
+                and slot.rvmat.rsplit("/", 1)[-1].casefold() == "default.rvmat"
+            )
+            lookup = (
+                index.lookup(slot.rvmat, row.model)
+                if slot.rvmat and not is_default_rvmat
+                else None
+            )
+            if lookup is None or lookup.chosen is None or lookup.game_path is None:
+                if slot.rvmat and not is_default_rvmat:
+                    key = slot.rvmat.casefold()
+                    record = missing_usage.setdefault(
+                        key,
+                        {
+                            "rvmat": slot.rvmat.lower(),
+                            "models": set(),
+                            "notes": {"missing rvmat"},
+                        },
+                    )
+                    record["models"].add(row.model)
+
+                texture_path = (
+                    texture_lookup.game_path if texture_lookup is not None else None
                 )
-                record["models"].add(row.model)
+                if texture_path is not None or slot_constant is not None:
+                    identity = _slot_identity(texture_path, slot_constant)
+                    slot_only_record = slot_only_usage.setdefault(
+                        identity,
+                        {
+                            "texture": texture_path,
+                            "constant": slot_constant,
+                            "slot_names": set(),
+                            "models": set(),
+                            "candidates": set(),
+                            "ambiguous": False,
+                            "notes": set(),
+                        },
+                    )
+                    slot_only_record["slot_names"].add(_slot_name(raw_slot))
+                    slot_only_record["models"].add(row.model)
+                    if texture_lookup is not None and texture_lookup.ambiguous:
+                        slot_only_record["ambiguous"] = True
+                        slot_only_record["candidates"].update(
+                            texture_lookup.candidates
+                        )
+                        slot_only_record["notes"].add(
+                            f"ambiguous slot texture {slot.texture}; "
+                            f"{len(texture_lookup.candidates)} candidates; "
+                            f"chosen {texture_path}"
+                        )
                 continue
+
             key = lookup.game_path
             record = usages.setdefault(
                 key,
@@ -816,8 +904,7 @@ def run_survey(
             texture_path = (
                 texture_lookup.game_path if texture_lookup is not None else None
             )
-            # Empty and unresolved textures share the required -|<rvmat>
-            # material identity; their individual names remain in diagnostics.
+            # Empty and unresolved textures share the required -|<rvmat> material identity.
             identity = _slot_identity(texture_path, slot_constant)
             slot_record = record["slots"].setdefault(
                 identity,
@@ -857,9 +944,17 @@ def run_survey(
                 )
         for record in [*existing.missing_rvmats, *existing.missing_slot_textures]:
             old_models.update(record.models)
+        for record in existing.slot_only:
+            old_models.update(record.models)
+            identity = _slot_identity(record.texture, record.constant)
+            old_identities.add(f"slot-only:{identity[0]}:{identity[1]}")
         old_identities.update("model:" + model for model in old_models)
         new_identities = set(usages) | set(missing_usage)
         new_identities.update("slot:" + key for key in missing_slot_usage)
+        new_identities.update(
+            "slot-only:" + identity[0] + ":" + str(identity[1])
+            for identity in slot_only_usage
+        )
         new_identities.update(
             f"{game_path}|{identity[0]}:{identity[1]}"
             for game_path, record in usages.items()
@@ -944,6 +1039,7 @@ def run_survey(
             }
         )
 
+    slot_only = _slot_only_records(slot_only_usage)
     commands = [
         _command_for(
             prefix,
@@ -958,6 +1054,10 @@ def run_survey(
             "rvmats": len(usages),
             "missing_rvmats": len(missing_usage),
             "missing_slot_textures": len(missing_slot_usage),
+            "slot_only": len(slot_only),
+            "slot_only_constants": sum(
+                record.constant is not None for record in slot_only
+            ),
             "to_convert": len(jobs),
             "cached": cached,
             "commands": commands,
@@ -1064,11 +1164,12 @@ def run_survey(
         for _key, record in sorted(missing_slot_usage.items())
     ]
     survey = Survey(
-        counts=_survey_counts(entries, missing, missing_slots),
+        counts=_survey_counts(entries, missing, missing_slots, slot_only),
         cfgconvert_version=TOOL_VERSION,
         rvmats=sorted(entries, key=lambda entry: entry.game_path),
         missing_rvmats=missing,
         missing_slot_textures=missing_slots,
+        slot_only=slot_only,
         slot_issues=sorted(slot_issues, key=lambda issue: (issue.model, issue.slot)),
         no_material=sorted(no_material),
         empty_slots=sorted(empty_slots),
@@ -1081,6 +1182,10 @@ def run_survey(
         "rvmats": len(entries),
         "missing_rvmats": len(missing),
         "missing_slot_textures": len(missing_slots),
+        "slot_only": len(slot_only),
+        "slot_only_constants": sum(
+            record.constant is not None for record in slot_only
+        ),
         "to_convert": len(jobs),
         "cached": cached,
         "counts": survey.counts.model_dump(mode="json"),

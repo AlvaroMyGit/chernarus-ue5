@@ -79,8 +79,17 @@
         "models"
       ],
       "properties": {
-        "shader": { "type": "string", "minLength": 1 },
-        "rvmat": { "$ref": "#/$defs/rvmat_path" },
+        "shader": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Shader class, or none for a slot-only material"
+        },
+        "rvmat": {
+          "anyOf": [
+            { "$ref": "#/$defs/rvmat_path" },
+            { "type": "null" }
+          ]
+        },
         "slot_texture": {
           "anyOf": [
             { "$ref": "#/$defs/paa_path" },
